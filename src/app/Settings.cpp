@@ -1414,6 +1414,8 @@ void Settings::load()
     };
     glassTransparency = glassPercent(u"Appearance/GlassTransparency"_s, d.glassTransparency);
     glassClarity = glassPercent(u"Appearance/GlassClarity"_s, d.glassClarity);
+    wallpaperPath = readOrDefault(s, u"Appearance/WallpaperPath"_s, d.wallpaperPath).trimmed();
+    wallpaperOpacity = glassPercent(u"Appearance/WallpaperOpacity"_s, d.wallpaperOpacity);
     // It used to be a switch: "false" was turned off by hand, "true" was mostly
     // the default written back.
     taskbarIcon = readOrDefault(s, u"Appearance/TaskbarIcon"_s, d.taskbarIcon).trimmed().toLower();
@@ -1974,6 +1976,8 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Appearance/UiFont"_s, uiFont);
     s.setValue(u"Appearance/Corners"_s, corners);
     s.setValue(u"Appearance/UiStyle"_s, uiStyle);
+    s.setValue(u"Appearance/WallpaperPath"_s, wallpaperPath);
+    s.setValue(u"Appearance/WallpaperOpacity"_s, wallpaperOpacity);
     s.setValue(u"Update/Automatic"_s, autoUpdate);
     s.setValue(u"Update/Notify"_s, updateNotify);
     s.setValue(u"Update/Plugins"_s, pluginAutoUpdate);

@@ -601,6 +601,8 @@ struct Settings {
     QString uiFont; // empty: bundled default; otherwise an installed font family
     QString corners; // round | square: defaults() picks by Windows version
     QString uiStyle = QStringLiteral("fluent"); // fluent | brand | tactile | liquid: 界面风格 (Theme.style, themes/)
+    QString wallpaperPath; // 壁纸: a local image shown behind the launcher (Main.qml); empty: none
+    int wallpaperOpacity = 40; // 0..100: how strongly the wallpaper shows through the window background
 
     // [Update]
     bool autoUpdate = true; // look for new versions of Win顺 now and then, and remind (see Updater)

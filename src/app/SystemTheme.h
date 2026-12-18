@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QRawFont>
+#include <QUrl>
 #include <QVariant>
 #include <QtQml/qqmlregistration.h>
 
@@ -56,6 +57,10 @@ class SystemTheme : public QObject, public QAbstractNativeEventFilter {
     Q_PROPERTY(int headerHeight READ headerHeight NOTIFY uiSizeChanged FINAL)
     // 界面风格: fluent | brand | tactile | liquid (Theme.style; Settings::uiStyle).
     Q_PROPERTY(QString uiStyle READ uiStyle NOTIFY changed FINAL)
+    // 壁纸 (Settings::wallpaperPath): the image behind the launcher window, and
+    // how strongly it shows (0..100). An empty url: no wallpaper.
+    Q_PROPERTY(QUrl wallpaperUrl READ wallpaperUrl NOTIFY changed FINAL)
+    Q_PROPERTY(int wallpaperOpacity READ wallpaperOpacity NOTIFY changed FINAL)
     // How long the mouse rests before a tip shows (SPI_GETMOUSEHOVERTIME, ms).
     Q_PROPERTY(int hoverTime READ hoverTime NOTIFY changed FINAL)
     // Tips come up on the icons and buttons the mouse rests on (HoverTip;
@@ -126,6 +131,9 @@ public:
     static void setUiSize(const QString& size);
     static QString uiStyle() { return s_uiStyle; }
     static void setUiStyle(const QString& style); // unknown names are fluent
+    static QUrl wallpaperUrl() { return s_wallpaperUrl; }
+    static int wallpaperOpacity() { return s_wallpaperOpacity; }
+    static void setWallpaper(const QString& path, int opacity); // empty path: no wallpaper
     static bool hoverTips() { return s_hoverTips; }
     static void setHoverTips(bool on);
     static bool hoverTipsInterface() { return s_hoverTipsInterface; }
@@ -169,6 +177,8 @@ private:
     static inline int s_glassClarity = 50;
     static inline QString s_uiSize = QStringLiteral("standard");
     static inline QString s_uiStyle = QStringLiteral("fluent");
+    static inline QUrl s_wallpaperUrl;
+    static inline int s_wallpaperOpacity = 40;
     static inline bool s_hoverTips = true;
     static inline bool s_hoverTipsInterface = true;
     static inline bool s_hoverTipsActions = true;

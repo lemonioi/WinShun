@@ -218,6 +218,19 @@ QMetaObject::Connection SystemTheme::onUiSizeChanged(QObject* context, std::func
     return s_instance ? QObject::connect(s_instance, &SystemTheme::uiSizeChanged, context, std::move(slot)) : QMetaObject::Connection{};
 }
 
+void SystemTheme::setWallpaper(const QString& path, int opacity)
+{
+    opacity = std::clamp(opacity, 0, 100);
+    const QString trimmed = path.trimmed();
+    const QUrl url = trimmed.isEmpty() ? QUrl() : QUrl::fromLocalFile(trimmed);
+    if (s_wallpaperUrl == url && s_wallpaperOpacity == opacity)
+        return;
+    s_wallpaperUrl = url;
+    s_wallpaperOpacity = opacity;
+    if (s_instance)
+        emit s_instance->changed();
+}
+
 void SystemTheme::setUiStyle(const QString& style)
 {
     const QString known = style == u"brand" || style == u"tactile" || style == u"liquid" ? style : QStringLiteral("fluent");

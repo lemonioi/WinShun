@@ -480,6 +480,8 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool fontRestartRequired READ fontRestartRequired NOTIFY changed FINAL)
     Q_PROPERTY(QString corners READ corners WRITE setCorners NOTIFY changed FINAL) // round | square
     Q_PROPERTY(QString uiStyle READ uiStyle WRITE setUiStyle NOTIFY changed FINAL) // fluent | brand | tactile | liquid
+    Q_PROPERTY(QString wallpaperPath READ wallpaperPath WRITE setWallpaperPath NOTIFY changed FINAL) // 壁纸; empty: none
+    Q_PROPERTY(int wallpaperOpacity READ wallpaperOpacity WRITE setWallpaperOpacity NOTIFY changed FINAL) // 0..100
     Q_PROPERTY(bool autoUpdate READ autoUpdate WRITE setAutoUpdate NOTIFY changed FINAL)
     Q_PROPERTY(bool updateNotify READ updateNotify WRITE setUpdateNotify NOTIFY changed FINAL)
     Q_PROPERTY(bool pluginAutoUpdate READ pluginAutoUpdate WRITE setPluginAutoUpdate NOTIFY changed FINAL)
@@ -929,6 +931,12 @@ public:
     void setCorners(const QString& corners);
     QString uiStyle() const { return m_settings.uiStyle; }
     void setUiStyle(const QString& style);
+    QString wallpaperPath() const { return m_settings.wallpaperPath; }
+    void setWallpaperPath(const QString& path);
+    int wallpaperOpacity() const { return m_settings.wallpaperOpacity; }
+    void setWallpaperOpacity(int value);
+    Q_INVOKABLE bool pickWallpaper(); // choose an image file; false when cancelled
+    Q_INVOKABLE void previewWallpaperOpacity(int value); // while the slider moves, before it is committed
     bool autoUpdate() const { return m_settings.autoUpdate; }
     bool updateNotify() const { return m_settings.updateNotify; }
     void setUpdateNotify(bool on);

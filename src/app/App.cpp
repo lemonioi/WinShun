@@ -2315,6 +2315,7 @@ void App::applyAppearance()
     applySearchShadow(); // not made yet the first time: applyTheme sets it then
     SystemTheme::setUiStyle(m_settings.uiStyle);
     SystemTheme::setGlassAppearance(m_settings.glassTransparency, m_settings.glassClarity);
+    SystemTheme::setWallpaper(m_settings.wallpaperPath, m_settings.wallpaperOpacity);
     SystemTheme::setHoverTips(m_settings.hoverTips); // 悬停提示 (GitHub #368)
     SystemTheme::setHoverTipKinds(m_settings.hoverTipsInterface, m_settings.hoverTipsActions, m_settings.hoverTipsPaths); // GitHub #440
     SavedWindowSize::setRemembering(m_settings.rememberWindowSize); // 记住窗口大小 (GitHub #401)
@@ -2543,7 +2544,8 @@ void App::applySettings(bool initial)
         });
     const bool appearanceChanged = languageChanged
         || changed([](const Settings& s) {
-            return std::tie(s.corners, s.searchShadow, s.uiStyle, s.glassTransparency, s.glassClarity, s.hoverTips,
+            return std::tie(s.corners, s.searchShadow, s.uiStyle, s.glassTransparency, s.glassClarity, s.wallpaperPath,
+                s.wallpaperOpacity, s.hoverTips,
                 s.hoverTipsInterface, s.hoverTipsActions, s.hoverTipsPaths, s.rememberWindowSize, s.uiSize,
                 s.clipboardUiSize, s.clipboardClickAction, s.clipboardPictureSize, s.transparency, s.theme,
                 s.taskbarIcon, s.taskbarSearchBoxStyle, s.taskbarSearchBoxSide);

@@ -1866,6 +1866,40 @@ void SettingsEditor::setUiStyle(const QString& style)
     commit();
 }
 
+void SettingsEditor::setWallpaperPath(const QString& path)
+{
+    const QString trimmed = path.trimmed();
+    if (m_settings.wallpaperPath == trimmed)
+        return;
+    m_settings.wallpaperPath = trimmed;
+    commit();
+}
+
+void SettingsEditor::setWallpaperOpacity(int value)
+{
+    value = std::clamp(value, 0, 100);
+    if (m_settings.wallpaperOpacity == value)
+        return;
+    m_settings.wallpaperOpacity = value;
+    commit();
+}
+
+bool SettingsEditor::pickWallpaper()
+{
+    const HWND owner = m_window ? reinterpret_cast<HWND>(m_window->winId()) : nullptr;
+    const QString path = shell::pickFile(owner, tr("选择壁纸图片"),
+        {{tr("图片"), u"*.png;*.jpg;*.jpeg;*.bmp;*.gif"_s}, {tr("所有文件"), u"*.*"_s}});
+    if (path.isEmpty())
+        return false;
+    setWallpaperPath(QDir::toNativeSeparators(path));
+    return true;
+}
+
+void SettingsEditor::previewWallpaperOpacity(int value)
+{
+    SystemTheme::setWallpaper(m_settings.wallpaperPath, value);
+}
+
 void SettingsEditor::setRecordHistory(bool on)
 {
     if (m_settings.recordHistory == on)

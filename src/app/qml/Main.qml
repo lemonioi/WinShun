@@ -559,6 +559,25 @@ Window {
     flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     title: qsTr("Win顺")
 
+    // 壁纸 (外观 › 壁纸): the chosen image behind everything, over the window
+    // colour (or Mica), under the search row's layer and the rows. Its
+    // opacity is the setting, so the words stay readable over any picture.
+    Image {
+        id: wallpaper
+        objectName: "launcherWallpaper"
+        anchors.fill: parent
+        z: -999
+        visible: SystemTheme.wallpaperUrl.toString().length > 0
+        source: SystemTheme.wallpaperUrl
+        opacity: SystemTheme.wallpaperOpacity / 100
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: true
+        cache: true
+        smooth: true
+        mipmap: true
+        sourceSize: Qt.size(1920, 1080)
+    }
+
     Binding {
         target: window.launcher.results
         property: "highlightColor"
