@@ -1,0 +1,41 @@
+name: Build WinShun (wallpaper)
+
+# Builds the portable folder (WinShun.exe + Qt DLLs + plugins) on a Windows
+# runner, the way scripts/build.ps1 -Deploy lays it out, and uploads it as
+# the "WinShun-wallpaper-portable" artifact. Download it from the run's
+# Summary page, unzip anywhere, run WinShun.exe.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 6.12 (MSVC 2022 x64)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.12.1'
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qtimageformats qtshadertools
+          cache: true
+
+      - name: Build and deploy
+        shell: pwsh
+        run: ./scripts/build.ps1 -Deploy -QtDir $env:QT_ROOT_DIR
+
+      - name: Upload portable folder
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinShun-wallpaper-portable
+          path: dist/WinShun/**
+          if-no-files-found: error
