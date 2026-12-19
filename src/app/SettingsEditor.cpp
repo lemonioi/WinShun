@@ -1872,6 +1872,10 @@ void SettingsEditor::setWallpaperPath(const QString& path)
     if (m_settings.wallpaperPath == trimmed)
         return;
     m_settings.wallpaperPath = trimmed;
+    // Live at once, not on the next start: the launcher follows SystemTheme,
+    // and App's applyAppearance diff may see nothing to change (the opacity
+    // preview already moved SystemTheme), so apply here as the preview does.
+    SystemTheme::setWallpaper(m_settings.wallpaperPath, m_settings.wallpaperOpacity);
     commit();
 }
 
@@ -1881,6 +1885,7 @@ void SettingsEditor::setWallpaperOpacity(int value)
     if (m_settings.wallpaperOpacity == value)
         return;
     m_settings.wallpaperOpacity = value;
+    SystemTheme::setWallpaper(m_settings.wallpaperPath, m_settings.wallpaperOpacity); // live, as above
     commit();
 }
 

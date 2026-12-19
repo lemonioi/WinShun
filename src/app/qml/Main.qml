@@ -576,6 +576,19 @@ Window {
         smooth: true
         mipmap: true
         sourceSize: Qt.size(1920, 1080)
+
+        // Re-read on every appearance change, not only through the bindings
+        // above: the opacity slider previews from the settings window (its
+        // own QML engine) while this window is hidden, and the new value
+        // must be on the picture when the launcher next opens, no restart.
+        Connections {
+            target: SystemTheme
+            function onChanged() {
+                wallpaper.visible = SystemTheme.wallpaperUrl.toString().length > 0
+                wallpaper.source = SystemTheme.wallpaperUrl
+                wallpaper.opacity = SystemTheme.wallpaperOpacity / 100
+            }
+        }
     }
 
     Binding {
