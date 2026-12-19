@@ -44,9 +44,10 @@ Item {
     implicitHeight: compact ? 32 : Theme.footerHeight
 
     // The chrome's layer (as the search row's), on the window's base.
+    // Clear over a wallpaper, so the picture runs under the footer too.
     Rectangle {
         anchors.fill: parent
-        color: Theme.layer
+        color: SystemTheme.wallpaperUrl.toString().length > 0 ? "transparent" : Theme.layer
     }
 
     // The divider shows work only once it has lasted a moment, so brief

@@ -339,10 +339,11 @@ Item {
     }
     NumberAnimation { id: fadeIn; target: panel; property: "opacity"; from: 0; to: 1; duration: 160; easing.type: Easing.OutCubic }
 
-    Rectangle { // the search row's layer (Theme.layer), round at the window's corners
+    Rectangle { // the search row's layer (Theme.layer), round at the window's corners;
+        // clear over a wallpaper, so the picture runs under it (Main.qml)
         width: parent.width
         height: bar.height
-        color: Theme.layer
+        color: SystemTheme.wallpaperUrl.toString().length > 0 ? "transparent" : Theme.layer
     }
 
     SearchBar {

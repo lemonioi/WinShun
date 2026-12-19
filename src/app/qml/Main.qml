@@ -1860,7 +1860,10 @@ Window {
 
             Rectangle {
                 anchors.fill: parent
-                color: Theme.layer
+                // With a wallpaper the chrome's layer goes clear, so the
+                // picture runs under the search row too, as it does under
+                // the rows: one image over the whole window.
+                color: wallpaper.visible ? "transparent" : Theme.layer
             }
 
             SearchBar {
