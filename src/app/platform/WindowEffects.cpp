@@ -100,6 +100,8 @@ void disableLegacyFrameTheme(HWND hwnd)
         setTheme(hwnd, L"", L"");
 }
 
+void applyWindowCorners(HWND window, int style); // below; the resize case re-applies it
+
 LRESULT CALLBACK nativeFrameProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR)
 {
     switch (message) {
@@ -133,6 +135,18 @@ LRESULT CALLBACK nativeFrameProc(HWND window, UINT message, WPARAM wParam, LPARA
                 styles->styleNew &= ~WS_CAPTION;
         }
         break;
+    case WM_SIZE:
+    case WM_DPICHANGED: {
+        // Windows 10's rounded corners are a window region (applyWindowCorners),
+        // which is sized to the window: cut it again at the new size or scale.
+        // On Windows 11 this only re-asks DWM for the same preference.
+        const LRESULT result = ::DefSubclassProc(window, message, wParam, lParam);
+        std::lock_guard lock(g_cornerMutex);
+        const auto style = reinterpret_cast<INT_PTR>(::GetPropW(window, kCornerStyle));
+        if (style == kCornerRound || style == kCornerSmall)
+            applyWindowCorners(window, static_cast<int>(style));
+        return result;
+    }
     case WM_NCDESTROY:
         ::RemoveWindowSubclass(window, nativeFrameProc, id);
         break;
@@ -140,16 +154,35 @@ LRESULT CALLBACK nativeFrameProc(HWND window, UINT message, WPARAM wParam, LPARA
     return ::DefSubclassProc(window, message, wParam, lParam);
 }
 
-// Windows 10 has no DWM corner preference, and drawn corners conflict with
-// DWM's frame there: a window region turns its shadow off, and its border
-// shows through the corners' transparent pixels (GitHub #165; QWindowKit and
-// Telegram Desktop came to the same). Square there, with DWM's frame and
-// shadow, as VS Code and Windows Terminal; the setting still rounds the
-// controls inside (Theme.qml).
+// Windows 11 rounds by DWM's corner preference. Windows 10 has no such
+// preference, so there the rounded setting cuts the window to a rounded
+// region instead (this fork's choice; upstream keeps Windows 10 square,
+// GitHub #165): the trade is the DWM shadow, which a region turns off, and
+// a corner arc with no border line of its own (WindowEdge.qml's square edge
+// is clipped by the region). Square, maximized, or shadowless windows get
+// no region, as on Windows 11. Callers hold g_cornerMutex.
 void applyWindowCorners(HWND window, int style)
 {
-    const int value = g_round.load() && nativeWindowCorners() && shadowOf(window) != WindowShadow::None ? style : kCornerSquare;
-    ::DwmSetWindowAttribute(window, kCornerPreference, &value, sizeof value);
+    const bool round = g_round.load() && shadowOf(window) != WindowShadow::None;
+    if (nativeWindowCorners()) {
+        const int value = round ? style : kCornerSquare;
+        ::DwmSetWindowAttribute(window, kCornerPreference, &value, sizeof value);
+        return;
+    }
+    RECT rect {};
+    if (!round || ::IsZoomed(window) || !::GetWindowRect(window, &rect)) {
+        ::SetWindowRgn(window, nullptr, TRUE);
+        return;
+    }
+    const int width = rect.right - rect.left;
+    const int height = rect.bottom - rect.top;
+    if (width <= 0 || height <= 0)
+        return;
+    // The radii DWM uses on Windows 11 (Theme.windowRadius), in physical pixels.
+    const int radius = (style == kCornerSmall ? 4 : 8) * static_cast<int>(::GetDpiForWindow(window)) / 96;
+    // CreateRoundRectRgn's right and bottom are exclusive, hence +1.
+    if (const HRGN region = ::CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2))
+        ::SetWindowRgn(window, region, TRUE); // the window owns the region now
 }
 
 // Before Windows 10 20H1 (build 18985) the same attribute was 19: on 1809

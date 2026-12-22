@@ -17,8 +17,8 @@ namespace ws::win {
 
 // Windows 11 look for a frameless window: rounded corners and the standard
 // DWM shadow and system-managed border, in both square and rounded modes.
-// Windows 10 has square corners with the same DWM shadow, and WindowEdge.qml
-// draws the border. Windows 11 outlines follow the actual native corners,
+// Windows 10 rounds with a window region instead (no DWM shadow then), and
+// WindowEdge.qml draws the border. Windows 11 outlines follow the actual native corners,
 // including desktop customization. With `backdrop`, the Mica material fills
 // the window behind its content (see backdropSupported). The dark mode is
 // separate, see setDarkFrame.
@@ -52,8 +52,8 @@ bool nativeWindowCorners();
 // frame without changing the user's OS or saved preferences.
 void useCompositedFramesForPreview();
 
-// The appearance preference. Windows 10 keeps the windows' own corners
-// square (see styleFramelessWindow); the controls inside still follow it.
+// The appearance preference. Windows 10 rounds the windows themselves with
+// a window region (see applyWindowCorners in WindowEffects.cpp).
 bool roundedCorners();
 
 // Returns whether the preference changed; also updates existing styled HWNDs.
