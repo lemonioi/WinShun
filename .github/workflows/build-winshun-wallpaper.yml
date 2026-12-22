@@ -1,9 +1,10 @@
 name: Build WinShun (wallpaper)
 
-# Builds the portable folder (WinShun.exe + Qt DLLs + plugins) on a Windows
-# runner, the way scripts/build.ps1 -Deploy lays it out, and uploads it as
-# the "WinShun-wallpaper-portable" artifact. Download it from the run's
-# Summary page, unzip anywhere, run WinShun.exe.
+# Builds the installer on a Windows runner: scripts/build.ps1 -Deploy lays
+# out the program folder, then Inno Setup (installer/WinShun.iss, as
+# scripts/release.ps1 drives it) packs it into the setup exe, uploaded as
+# the "WinShun-wallpaper-setup" artifact. Download it from the run's
+# Summary page and run it; the index service comes with the install.
 #
 # Qt is installed with aqtinstall from a pinned main-branch commit, not
 # jurplel/install-qt-action: the released aqtinstall 3.3.0 cannot install
@@ -59,9 +60,29 @@ jobs:
         shell: pwsh
         run: ./scripts/build.ps1 -Deploy -QtDir $env:QT_ROOT_DIR
 
-      - name: Upload portable folder
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+                    "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+                    "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") |
+              Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+              choco install innosetup -y --no-progress
+              if ($LASTEXITCODE) { throw "Installing Inno Setup failed" }
+              $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          $cmake = Get-Content CMakeLists.txt -Raw
+          if ($cmake -notmatch 'project\(WinShun\s+VERSION\s+(\d+\.\d+\.\d+)') { throw 'No project(VERSION) in CMakeLists.txt' }
+          $version = $Matches[1]
+          Copy-Item LICENSE dist\WinShun\LICENSE.txt
+          & $iscc /Q "/DAppVersion=$version" "/DSourceDir=$PWD\dist\WinShun" "/DOutputDir=$PWD\dist" installer\WinShun.iss
+          if ($LASTEXITCODE) { throw "Inno Setup failed" }
+          Get-ChildItem dist\WinShun-*-x64-setup.exe | ForEach-Object { "SETUP=$($_.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append }
+
+      - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: WinShun-wallpaper-portable
-          path: dist/WinShun/**
+          name: WinShun-wallpaper-setup
+          path: dist/WinShun-*-x64-setup.exe
           if-no-files-found: error
