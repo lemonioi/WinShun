@@ -227,8 +227,10 @@ void SystemTheme::setWallpaper(const QString& path, int opacity)
         return;
     s_wallpaperUrl = url;
     s_wallpaperOpacity = opacity;
-    if (s_instance)
-        emit s_instance->changed();
+    tellChanged(); // every engine's SystemTheme, as the other setters: the
+    // settings window previews into this while the launcher is hidden, and
+    // telling only the last-made instance left the search box on the old
+    // picture and opacity until the next start
 }
 
 void SystemTheme::setUiStyle(const QString& style)
