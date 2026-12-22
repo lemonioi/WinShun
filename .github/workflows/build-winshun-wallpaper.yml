@@ -17,7 +17,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: read
+  contents: write # publish the release the in-app updater checks
 
 jobs:
   build:
@@ -56,6 +56,21 @@ jobs:
           & "$qt\bin\qmake.exe" -v
           "QT_ROOT_DIR=$qt" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+      # This fork's version: the upstream one with the patch number offset by
+      # the run, so every build is newer than the last and the in-app updater
+      # (which checks this repository's latest release) offers it. The app,
+      # the installer and the release tag all carry it.
+      - name: Stamp fork version
+        shell: pwsh
+        run: |
+          $cmake = Get-Content CMakeLists.txt -Raw
+          if ($cmake -notmatch 'project\(WinShun\s+VERSION\s+(\d+)\.(\d+)\.(\d+)') { throw 'No project(VERSION) in CMakeLists.txt' }
+          $version = "$($Matches[1]).$($Matches[2]).$([int]$Matches[3] + 1000 + ${{ github.run_number }})"
+          $cmake = $cmake -replace '(project\(WinShun\s+VERSION\s+)\d+\.\d+\.\d+', "`${1}$version"
+          Set-Content CMakeLists.txt $cmake -NoNewline
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "Fork version $version"
+
       - name: Build and deploy
         shell: pwsh
         run: ./scripts/build.ps1 -Deploy -QtDir $env:QT_ROOT_DIR
@@ -72,9 +87,7 @@ jobs:
               if ($LASTEXITCODE) { throw "Installing Inno Setup failed" }
               $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           }
-          $cmake = Get-Content CMakeLists.txt -Raw
-          if ($cmake -notmatch 'project\(WinShun\s+VERSION\s+(\d+\.\d+\.\d+)') { throw 'No project(VERSION) in CMakeLists.txt' }
-          $version = $Matches[1]
+          $version = $env:VERSION
           Copy-Item LICENSE dist\WinShun\LICENSE.txt
           & $iscc /Q "/DAppVersion=$version" "/DSourceDir=$PWD\dist\WinShun" "/DOutputDir=$PWD\dist" installer\WinShun.iss
           if ($LASTEXITCODE) { throw "Inno Setup failed" }
@@ -86,3 +99,24 @@ jobs:
           name: WinShun-wallpaper-setup
           path: dist/WinShun-*-x64-setup.exe
           if-no-files-found: error
+
+      # The in-app updater checks this repository's latest release and
+      # downloads its one asset (the Setup) after verifying GitHub's SHA-256
+      # digest for it, so the release carries exactly that file.
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $setup = Get-ChildItem dist\WinShun-*-x64-setup.exe | Select-Object -First 1
+          $notes = @"
+          我们的 Win顺 构建：上游同步加壁纸、Win10 圆角。Our WinShun build: upstream synced, plus the wallpaper and Windows 10 rounded corners.
+
+          ## 新功能 · What's new
+          - 🖼️ 壁纸图片与不透明度设置，立即生效
+            Wallpaper image and opacity settings, applied at once
+          - 🪟 Windows 10 窗口圆角
+            Rounded window corners on Windows 10
+          "@
+          gh release create "v$env:VERSION" $setup.FullName --title "WinShun $env:VERSION" --notes $notes
+          if ($LASTEXITCODE) { throw "Publishing the release failed" }

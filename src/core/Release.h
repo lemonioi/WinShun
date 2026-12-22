@@ -100,10 +100,10 @@ std::optional<Asset> packageAsset(const Info& info, Package package);
 QStringList downloadUrls(const Asset& asset, bool loopbackHttp = false);
 bool loopbackHttpUrl(const QString& url);
 
-// The page "more" opens: the service's html_url when it is on lcstp.com,
+// The page "more" opens: the release's html_url when it is this fork's,
 // else that site's own page for Win顺.
 QString releasePage(const QString& pageUrl);
-inline constexpr auto kProjectPage = "https://lcstp.com/projects/winshun";
+inline constexpr auto kProjectPage = "https://github.com/lemonioi/WinShun/releases";
 
 // What the update dialog shows from the release notes. Their format: an
 // opening paragraph, Chinese first, then English; under "## 新功能 · What's

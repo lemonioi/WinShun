@@ -39,7 +39,7 @@ namespace {
 // Checked at every start, then every 10 minutes (looked at every 5, so a
 // sleeping PC catches up when it wakes), so that a version the publisher
 // pushes at once (release::Push::Now) reaches everyone within minutes of
-// lcstp.com having it. Cheap: from the second check of a run on, the
+// the release having it. Cheap: from the second check of a run on, the
 // request carries the last answer's ETag, and an unchanged answer is a 304
 // without a body.
 constexpr auto kInterval = std::chrono::minutes(10);
@@ -47,7 +47,7 @@ constexpr auto kLook = std::chrono::minutes(5);
 // The packages are 40-60 MB; a hundred times more is no update of ours.
 constexpr qint64 kMaxPackageBytes = 400LL << 20;
 // Where the downloads page is, for a copy that cannot update itself.
-constexpr auto kDownloadsPage = "https://lcstp.com/projects/winshun#downloads";
+constexpr auto kDownloadsPage = "https://github.com/lemonioi/WinShun/releases";
 // The portable copy's new files and its old ones while they are swapped:
 // inside the program folder, so on its volume (moves are renames) and
 // known to be writable. WinShunUpdate.exe removes both when it is done.
@@ -80,20 +80,18 @@ QString updatesDir()
     return folder;
 }
 
-// The update service: the latest version for this Windows and package.
-// Tests point it at a fake one (WINSHUN_UPDATE_FEED, an http: or https:
-// URL; a portable copy adds package=portable when it is not there).
+// The update service: this fork's latest GitHub release, whose answer is
+// the format release::parse reads (upstream's lcstp.com service mimics it;
+// pointing there would update this fork back to upstream, without the
+// wallpaper). The release carries the one Setup package. Tests point it at
+// a fake one (WINSHUN_UPDATE_FEED, an http: or https: URL; a portable copy
+// adds package=portable when it is not there).
 QString feedUrl(bool portable)
 {
     QString url = qEnvironmentVariable("WINSHUN_UPDATE_FEED");
-    if (url.isEmpty()) {
-        const QOperatingSystemVersion os = QOperatingSystemVersion::current();
-        url = u"https://lcstp.com/updates/winshun/stable.json?platform=windows&arch=x64&osVersion=%1.%2.%3"_s
-                  .arg(os.majorVersion())
-                  .arg(os.minorVersion())
-                  .arg(os.microVersion());
-    }
-    if (portable && !url.contains(u"package="_s))
+    if (url.isEmpty())
+        url = u"https://api.github.com/repos/lemonioi/WinShun/releases/latest"_s;
+    else if (portable && !url.contains(u"package="_s))
         url += (url.contains(u'?') ? u"&"_s : u"?"_s) + u"package=portable"_s;
     return url;
 }
@@ -939,7 +937,7 @@ void Updater::downloaded(const std::shared_ptr<Job>& job, const update::Download
         // WinVerifyTrust on the held file compared with it, never with
         // anything the service's answer names (whoever could change that
         // could name their own). They are not signed yet, so nothing is
-        // checked here: what makes them trustworthy is https to lcstp.com,
+        // checked here: what makes them trustworthy is https to GitHub,
         // the SHA-256 it gave and the version below.
         if (verdict.why.isEmpty() && !portable)
             checkVersion(job->file, u"Setup"_s);

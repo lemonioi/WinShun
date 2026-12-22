@@ -233,7 +233,7 @@ QStringList downloadUrls(const Asset& asset, bool loopbackHttp)
 QString releasePage(const QString& pageUrl)
 {
     const QUrl u(pageUrl, QUrl::StrictMode);
-    if (pageUrl.startsWith(u"https://lcstp.com/"_s) && u.isValid() && u.host() == u"lcstp.com" && u.userInfo().isEmpty())
+    if (pageUrl.startsWith(u"https://github.com/lemonioi/WinShun/"_s) && u.isValid() && u.host() == u"github.com" && u.userInfo().isEmpty())
         return pageUrl;
     return QString::fromLatin1(kProjectPage);
 }
