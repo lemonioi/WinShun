@@ -2013,6 +2013,9 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Appearance/UiFont"_s, uiFont);
     s.setValue(u"Appearance/Corners"_s, corners);
     s.setValue(u"Appearance/UiStyle"_s, uiStyle);
+    s.setValue(u"Appearance/SeasonalTheme"_s, seasonalTheme);
+    s.setValue(u"Appearance/SeasonalFullTheme"_s, seasonalFullTheme);
+    s.setValue(u"Appearance/SeasonalPrompted"_s, seasonalPrompted);
     s.setValue(u"Appearance/WallpaperPath"_s, wallpaperPath);
     s.setValue(u"Appearance/WallpaperOpacity"_s, wallpaperOpacity);
     s.setValue(u"Update/Automatic"_s, autoUpdate);

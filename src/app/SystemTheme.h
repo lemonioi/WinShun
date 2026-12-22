@@ -78,6 +78,13 @@ class SystemTheme : public QObject {
     Q_PROPERTY(QString uiStyle READ uiStyle NOTIFY changed FINAL)
     // 壁纸 (Settings::wallpaperPath): the image behind the launcher window, and
     // how strongly it shows (0..100). An empty url: no wallpaper.
+    // Active seasonal holiday decoration: "" | "christmas" | "spring" (Settings::seasonalTheme).
+    Q_PROPERTY(QString seasonalHoliday READ seasonalHoliday NOTIFY changed FINAL)
+    // Current calendar holiday on the user's PC clock ("" outside Christmas / Spring Festival).
+    // Controls whether Settings shows the seasonal decoration & full-theme switches.
+    Q_PROPERTY(QString seasonalCalendarHoliday READ seasonalCalendarHoliday NOTIFY changed FINAL)
+    // Whether full warm holiday UI palette is active during a holiday window (Settings::seasonalFullTheme).
+    Q_PROPERTY(bool seasonalFullTheme READ seasonalFullTheme NOTIFY changed FINAL)
     Q_PROPERTY(QUrl wallpaperUrl READ wallpaperUrl NOTIFY changed FINAL)
     Q_PROPERTY(int wallpaperOpacity READ wallpaperOpacity NOTIFY changed FINAL)
     // How long the mouse rests before a tip shows (SPI_GETMOUSEHOVERTIME, ms).
@@ -148,6 +155,13 @@ public:
     static void setDarkForPreview(bool dark);
     static QString uiStyle() { return s_uiStyle; }
     static void setUiStyle(const QString& style); // unknown names are fluent
+    static QString seasonalMode() { return s_seasonalMode; }
+    static QString seasonalHoliday() { return s_seasonalHoliday; }
+    static QString seasonalCalendarHoliday() { return s_seasonalCalendarHoliday; }
+    static bool seasonalFullTheme() { return s_seasonalFullTheme; }
+    static void setSeasonalMode(const QString& mode); // auto | off | christmas | spring
+    static void setSeasonalFullTheme(bool on);
+    static void refreshSeasonalDate(); // re-evaluates date when seasonalMode is "auto"
     static QUrl wallpaperUrl() { return s_wallpaperUrl; }
     static int wallpaperOpacity() { return s_wallpaperOpacity; }
     static void setWallpaper(const QString& path, int opacity); // empty path: no wallpaper
@@ -197,6 +211,10 @@ private:
     static inline QString s_uiSize = QStringLiteral("standard");
     static inline std::optional<bool> s_previewDark;
     static inline QString s_uiStyle = QStringLiteral("fluent");
+    static inline QString s_seasonalMode = QStringLiteral("off");
+    static inline QString s_seasonalHoliday;
+    static inline QString s_seasonalCalendarHoliday;
+    static inline bool s_seasonalFullTheme = false;
     static inline QUrl s_wallpaperUrl;
     static inline int s_wallpaperOpacity = 40;
     static inline bool s_hoverTips = true;

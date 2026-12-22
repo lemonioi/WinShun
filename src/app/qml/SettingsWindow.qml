@@ -3820,43 +3820,45 @@ Window {
                 }
 
                 SettingRow {
-                    id: wallpaperRow
-                    objectName: "wallpaperRow"
-                    title: qsTr("壁纸")
+                    id: wallpaperRow; objectName: "wallpaperRow"; title: qsTr("壁纸")
                     keywords: qsTr("壁纸;背景图片;背景图;图片背景;wallpaper;background image").split(";")
-                    description: window.editor.wallpaperPath.length > 0
-                                 ? qsTr("双击 Ctrl 打开搜索框时，界面背景显示这张图片：%1").arg(window.editor.wallpaperPath)
-                                 : qsTr("双击 Ctrl 打开搜索框时，在界面背景显示一张你选的图片")
-
-                    FlatButton {
-                        dpr: window.dpr
-                        objectName: "wallpaperPickButton"
-                        text: window.editor.wallpaperPath.length > 0 ? qsTr("更换图片…") : qsTr("选择图片…")
-                        onClicked: window.editor.pickWallpaper()
-                    }
-                    FlatButton {
-                        dpr: window.dpr
-                        objectName: "wallpaperClearButton"
-                        visible: window.editor.wallpaperPath.length > 0
-                        text: qsTr("清除")
-                        onClicked: window.editor.wallpaperPath = ""
-                    }
+                    description: window.editor.wallpaperPath.length > 0 ? qsTr("双击 Ctrl 打开搜索框时，界面背景显示这张图片：%1").arg(window.editor.wallpaperPath) : qsTr("双击 Ctrl 打开搜索框时，在界面背景显示一张你选的图片")
+                    FlatButton { dpr: window.dpr; objectName: "wallpaperPickButton"; text: window.editor.wallpaperPath.length > 0 ? qsTr("更换图片…") : qsTr("选择图片…"); onClicked: window.editor.pickWallpaper() }
+                    FlatButton { dpr: window.dpr; objectName: "wallpaperClearButton"; text: qsTr("清除"); visible: window.editor.wallpaperPath.length > 0; onClicked: window.editor.wallpaperPath = "" }
+                }
+                SettingRow {
+                    id: wallpaperOpacityRow; objectName: "wallpaperOpacityRow"; sub: true; shown: window.editor.wallpaperPath.length > 0
+                    title: qsTr("壁纸不透明度"); description: qsTr("越高壁纸越清楚，越低越容易看清搜索结果")
+                    keywords: qsTr("壁纸;不透明度;透明度;wallpaper;opacity").split(";")
+                    SettingSlider { objectName: "wallpaperOpacityControl"; label: wallpaperOpacityRow.title; value: window.editor.wallpaperOpacity; onPreviewed: (value) => window.editor.previewWallpaperOpacity(value); onCommitted: (value) => window.editor.wallpaperOpacity = value }
                 }
 
                 SettingRow {
-                    id: wallpaperOpacityRow
-                    objectName: "wallpaperOpacityRow"
+                    id: seasonalThemeRow
+                    objectName: "seasonalThemeRow"
+                    shown: SystemTheme.seasonalCalendarHoliday.length > 0
+                    title: qsTr("节日装饰")
+                    unlocks: [seasonalFullThemeRow]
+                    description: SystemTheme.seasonalCalendarHoliday === "spring" ? qsTr("春节期间在搜索框展示瑞羊帽 Logo、宫灯、丝绸与小瑞羊，过节自动隐藏") : qsTr("圣诞节期间在搜索框展示圣诞帽 Logo、挂饰、彩带与麋鹿，过节自动隐藏")
+                    keywords: qsTr("节日;圣诞;春节;羊年;萌宠;小羊;麋鹿;装饰;主题;holiday;seasonal;christmas;spring").split(";")
+                    ToggleSwitch {
+                        dpr: window.dpr; objectName: "seasonalThemeToggle"
+                        checked: window.editor.seasonalTheme !== "off"
+                        onToggled: (on) => oldLook.change(() => window.editor.seasonalTheme = on ? "auto" : "off")
+                    }
+                }
+                SettingRow {
+                    id: seasonalFullThemeRow
+                    objectName: "seasonalFullThemeRow"
                     sub: true
-                    shown: window.editor.wallpaperPath.length > 0
-                    title: qsTr("壁纸不透明度")
-                    description: qsTr("越高壁纸越清楚，越低越容易看清搜索结果")
-                    keywords: qsTr("壁纸;不透明度;透明度;wallpaper;opacity").split(";")
-                    SettingSlider {
-                        objectName: "wallpaperOpacityControl"
-                        label: wallpaperOpacityRow.title
-                        value: window.editor.wallpaperOpacity
-                        onPreviewed: (value) => window.editor.previewWallpaperOpacity(value)
-                        onCommitted: (value) => window.editor.wallpaperOpacity = value
+                    shown: SystemTheme.seasonalCalendarHoliday.length > 0 && window.editor.seasonalTheme !== "off"
+                    title: qsTr("完整节日主题")
+                    description: SystemTheme.seasonalCalendarHoliday === "spring" ? qsTr("同时切换为暖色春节瑞金主题，过节自动恢复原界面风格") : qsTr("同时切换为暖色圣诞暖冬主题，过节自动恢复原界面风格")
+                    keywords: qsTr("完整主题;圣诞主题;春节主题;暖色;节日配色;seasonal;theme;christmas;spring").split(";")
+                    ToggleSwitch {
+                        dpr: window.dpr; objectName: "seasonalFullThemeToggle"
+                        checked: window.editor.seasonalFullTheme
+                        onToggled: (on) => oldLook.change(() => window.editor.seasonalFullTheme = on)
                     }
                 }
 

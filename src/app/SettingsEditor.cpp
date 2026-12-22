@@ -1874,43 +1874,21 @@ void SettingsEditor::setUiStyle(const QString& style)
     commit();
 }
 
-void SettingsEditor::setWallpaperPath(const QString& path)
+void SettingsEditor::setSeasonalTheme(const QString& mode)
 {
-    const QString trimmed = path.trimmed();
-    if (m_settings.wallpaperPath == trimmed)
+    const QString normalized = mode == u"off" ? u"off"_s : u"auto"_s;
+    if (m_settings.seasonalTheme == normalized)
         return;
-    m_settings.wallpaperPath = trimmed;
-    // Live at once, not on the next start: the launcher follows SystemTheme,
-    // and App's applyAppearance diff may see nothing to change (the opacity
-    // preview already moved SystemTheme), so apply here as the preview does.
-    SystemTheme::setWallpaper(m_settings.wallpaperPath, m_settings.wallpaperOpacity);
+    m_settings.seasonalTheme = normalized;
     commit();
 }
 
-void SettingsEditor::setWallpaperOpacity(int value)
+void SettingsEditor::setSeasonalFullTheme(bool on)
 {
-    value = std::clamp(value, 0, 100);
-    if (m_settings.wallpaperOpacity == value)
+    if (m_settings.seasonalFullTheme == on)
         return;
-    m_settings.wallpaperOpacity = value;
-    SystemTheme::setWallpaper(m_settings.wallpaperPath, m_settings.wallpaperOpacity); // live, as above
+    m_settings.seasonalFullTheme = on;
     commit();
-}
-
-bool SettingsEditor::pickWallpaper()
-{
-    const HWND owner = m_window ? reinterpret_cast<HWND>(m_window->winId()) : nullptr;
-    const QString path = shell::pickFile(owner, tr("选择壁纸图片"),
-        {{tr("图片"), u"*.png;*.jpg;*.jpeg;*.bmp;*.gif"_s}, {tr("所有文件"), u"*.*"_s}});
-    if (path.isEmpty())
-        return false;
-    setWallpaperPath(QDir::toNativeSeparators(path));
-    return true;
-}
-
-void SettingsEditor::previewWallpaperOpacity(int value)
-{
-    SystemTheme::setWallpaper(m_settings.wallpaperPath, value);
 }
 
 void SettingsEditor::setRecordHistory(bool on)

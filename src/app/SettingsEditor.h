@@ -493,6 +493,8 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool fontRestartRequired READ fontRestartRequired NOTIFY changed FINAL)
     Q_PROPERTY(QString corners READ corners WRITE setCorners NOTIFY changed FINAL) // round | square
     Q_PROPERTY(QString uiStyle READ uiStyle WRITE setUiStyle NOTIFY changed FINAL) // fluent | brand | tactile | liquid
+    Q_PROPERTY(QString seasonalTheme READ seasonalTheme WRITE setSeasonalTheme NOTIFY changed FINAL) // auto | off | christmas | spring
+    Q_PROPERTY(bool seasonalFullTheme READ seasonalFullTheme WRITE setSeasonalFullTheme NOTIFY changed FINAL)
     Q_PROPERTY(QString wallpaperPath READ wallpaperPath WRITE setWallpaperPath NOTIFY changed FINAL) // 壁纸; empty: none
     Q_PROPERTY(int wallpaperOpacity READ wallpaperOpacity WRITE setWallpaperOpacity NOTIFY changed FINAL) // 0..100
     Q_PROPERTY(bool autoUpdate READ autoUpdate WRITE setAutoUpdate NOTIFY changed FINAL)
@@ -943,6 +945,10 @@ public:
     void setCorners(const QString& corners);
     QString uiStyle() const { return m_settings.uiStyle; }
     void setUiStyle(const QString& style);
+    QString seasonalTheme() const { return m_settings.seasonalTheme; }
+    void setSeasonalTheme(const QString& mode);
+    bool seasonalFullTheme() const { return m_settings.seasonalFullTheme; }
+    void setSeasonalFullTheme(bool on);
     QString wallpaperPath() const { return m_settings.wallpaperPath; }
     void setWallpaperPath(const QString& path);
     int wallpaperOpacity() const { return m_settings.wallpaperOpacity; }

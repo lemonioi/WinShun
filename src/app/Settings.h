@@ -615,6 +615,9 @@ struct Settings {
     QString uiFont; // empty: bundled default; otherwise an installed font family
     QString corners; // round | square: defaults() picks by Windows version
     QString uiStyle = QStringLiteral("fluent"); // fluent | brand | tactile | liquid: 界面风格 (Theme.style, themes/)
+    QString seasonalTheme = QStringLiteral("auto"); // auto | off | christmas | spring: 节日装饰 (SeasonalTheme.h)
+    bool seasonalFullTheme = false; // during active holiday, switch full UI palette to warm christmas/spring theme
+    QString seasonalPrompted; // e.g. "christmas-2026" | "spring-2027": last holiday season prompt answered/dismissed
     QString wallpaperPath; // 壁纸: a local image shown behind the launcher (Main.qml); empty: none
     int wallpaperOpacity = 40; // 0..100: how strongly the wallpaper shows through the window background
 

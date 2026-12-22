@@ -2576,7 +2576,7 @@ void App::applySettings(bool initial)
         });
     const bool appearanceChanged = languageChanged
         || changed([](const Settings& s) {
-            return std::tie(s.corners, s.searchShadow, s.uiStyle, s.glassTransparency, s.glassClarity, s.wallpaperPath,
+            return std::tie(s.corners, s.searchShadow, s.uiStyle, s.seasonalTheme, s.seasonalFullTheme, s.glassTransparency, s.glassClarity, s.wallpaperPath,
                 s.wallpaperOpacity, s.hoverTips,
                 s.hoverTipsInterface, s.hoverTipsActions, s.hoverTipsPaths, s.rememberWindowSize, s.uiSize,
                 s.clipboardUiSize, s.clipboardClickAction, s.clipboardPictureSize, s.transparency, s.theme,
