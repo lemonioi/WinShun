@@ -124,7 +124,7 @@ struct Rig {
             calls.saved.append(image);
             calls.savedPaths.append(path);
         };
-        hooks.chooseSavePath = [this](QQuickWindow*) { ++calls.savePickers; return savePath; };
+        hooks.chooseSavePath = [this](QQuickWindow*, QSize) { ++calls.savePickers; return savePath; };
         hooks.pin = [this](const QImage& image, const QByteArray&, QPoint at) {
             calls.pinned.append(image);
             calls.pinnedAt.append(at);
@@ -573,9 +573,12 @@ private slots:
             const qreal d = w->devicePixelRatio();
             w->setPosition(qRound(at.x() / d), qRound(at.y() / d));
         };
+        QPoint cursor;
+        hooks.window.cursor = [&cursor] { return cursor; };
         rig.editor.setHooks(hooks);
         rig.editor.attach(&window);
         rig.editor.setChromeWidth(500); // what QML's rows would ask for
+        QPoint pinAt;
         bool shown = true;
         auto open = [&](QPoint at) {
             CaptureEditor::PinTarget target;
@@ -585,6 +588,8 @@ private slots:
             target.alive = [] { return true; };
             target.setShown = [&shown](bool on) { shown = on; };
             target.replace = [](const QImage&, const QByteArray&) {};
+            pinAt = target.picture.topLeft();
+            target.moveTo = [&pinAt](QPoint to) { pinAt = to; };
             return rig.editor.openPin(target);
         };
 
@@ -615,6 +620,37 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!shown, 3000);
         QCOMPARE(hooks.window.nativeRect(&window).topLeft() + rig.editor.imageInWindow(), work.topLeft() + QPoint(200, 20));
         rig.editor.close();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 3000);
+
+        // The band dragged: the window goes along to the pixel; let go of, the
+        // pin is where the canvas is, also when there was no room for all of
+        // it there. A click moves nothing.
+        const auto canvasAt = [&] { return hooks.window.nativeRect(&window).topLeft() + rig.editor.imageInWindow(); };
+        QVERIFY(open(QPoint(200, 300)));
+        QTRY_VERIFY_WITH_TIMEOUT(!shown, 3000);
+        const QPoint start = canvasAt();
+        cursor = QPoint(5000, 70);
+        rig.editor.bandPressed();
+        rig.editor.bandReleased();
+        QCOMPARE(pinAt, start);
+        rig.editor.bandPressed();
+        cursor += QPoint(-60, -30);
+        rig.editor.bandDragged();
+        QCOMPARE(canvasAt(), start + QPoint(-60, -30));
+        QCOMPARE(pinAt, start); // told once, at the end
+        rig.editor.bandReleased();
+        QCOMPARE(pinAt, start + QPoint(-60, -30));
+        cursor += QPoint(500, 500);
+        rig.editor.bandDragged(); // let go of already
+        QCOMPARE(canvasAt(), pinAt);
+        rig.editor.bandPressed();
+        cursor += QPoint(4000, 0);
+        rig.editor.bandDragged();
+        rig.editor.bandReleased();
+        QCOMPARE(pinAt, canvasAt());
+        QVERIFY(work.contains(QRect(pinAt, picture.size())));
+        rig.editor.close(); // given up: it stays where it was put
+        QCOMPARE(pinAt, canvasAt());
         QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 3000);
 
         // An ordinary picture: an ordinary window again.
@@ -1133,6 +1169,45 @@ private slots:
         QVERIFY(StyleMemory::fromJson(rig.calls.styles.last()).forTool(Kind::Arrow, 1).taperedArrow);
     }
 
+    // Double arrows (#811): on the style panel beside 空心 and 渐宽, which it
+    // and 渐宽 turn off; for the next arrow and for one drawn already.
+    void doubleArrowStyle()
+    {
+        Rig rig(QSize(400, 300), false);
+        QVERIFY(rig.editor.openHistory(7));
+        AnnotationModel* model = rig.editor.model();
+        model->setTool(rig.toolIndex(Kind::Line));
+        QVERIFY(!model->panel().contains(u"doubleArrow"_s));
+        model->setTool(rig.toolIndex(Kind::Arrow));
+        QCOMPARE(model->panel().value(u"doubleArrow"_s), QVariant(false));
+        model->setPanel({{u"taperedArrow"_s, true}});
+        model->setPanel({{u"doubleArrow"_s, true}, {u"width"_s, 10}});
+        QVERIFY(model->panel().value(u"doubleArrow"_s).toBool() && !model->panel().value(u"taperedArrow"_s).toBool());
+        QVERIFY(model->panel().contains(u"lineStyle"_s)); // dashes go with it
+        rig.drag(QPoint(30, 140), QPoint(350, 140));
+        const auto& doc = model->document();
+        QCOMPARE(doc.items.size(), qsizetype(1));
+        QVERIFY(doc.items.first().style.doubleArrow);
+
+        model->setTool(-1);
+        rig.click(QPoint(200, 140));
+        QVERIFY(model->panel().value(u"selected"_s).toBool());
+        model->setPanel({{u"taperedArrow"_s, true}});
+        QVERIFY(doc.items.first().style.taperedArrow && !doc.items.first().style.doubleArrow);
+        model->undo(); // both in one step
+        QVERIFY(!doc.items.first().style.taperedArrow && doc.items.first().style.doubleArrow);
+        rig.editor.done();
+
+        const auto project = readProject(rig.calls.copiedProjects.first(), nullptr);
+        QVERIFY(project && project->doc.items.first().style.doubleArrow);
+        const QImage& painted = rig.calls.copied.first();
+        QVERIFY(painted.pixel(50, 144) != rig.base.pixel(50, 144)); // the head at the start
+        QCOMPARE(painted.pixel(50, 144), painted.pixel(330, 144)); // as the one at the end
+        // Next time the arrow tool starts as it was left: tapered, the last one chosen.
+        const Style next = StyleMemory::fromJson(rig.calls.styles.last()).forTool(Kind::Arrow, 1);
+        QVERIFY(next.taperedArrow != next.doubleArrow);
+    }
+
     // Curve mode (#785): clicking on empty space builds a live multi-node S-curve
     // spline until double-click/Enter, while dragging still draws a 4-point Bezier
     // and clicking an existing shape still selects it.
@@ -1464,6 +1539,7 @@ private slots:
             int saveSourceCalls = 0;
             int saveOtherCalls = 0;
             int pickerCalls = 0;
+            QSize pickerSize;
             CaptureEditor::Hooks hooks;
             hooks.save = [&](const QImage&, const QString& path) {
                 ++saveOtherCalls;
@@ -1473,8 +1549,9 @@ private slots:
                 ++saveSourceCalls;
                 savedSourcePath = path;
             };
-            hooks.chooseSavePath = [&](QQuickWindow*) {
+            hooks.chooseSavePath = [&](QQuickWindow*, QSize size) {
                 ++pickerCalls;
+                pickerSize = size;
                 return u"C:\\chosen\\copy.png"_s;
             };
             editor.setHooks(std::move(hooks));
@@ -1498,6 +1575,7 @@ private slots:
             QVERIFY(editor.openImage(pic, u"C:\\work\\diagram.jpg"_s));
             editor.act(int(CaptureSession::Action::SaveAs));
             QCOMPARE(pickerCalls, 1);
+            QCOMPARE(pickerSize, pic.size()); // {w}x{h} in its name, and what kinds of file hold it
             QCOMPARE(saveOtherCalls, 1);
             QCOMPARE(savedOtherPath, u"C:\\chosen\\copy.png"_s);
             QCOMPARE(saveSourceCalls, 1);
@@ -1514,7 +1592,7 @@ private slots:
             QString pdfReturn;
             CaptureEditor pdfEditor;
             CaptureEditor::Hooks pdfHooks;
-            pdfHooks.chooseSavePdfPath = [&](QQuickWindow*, const QString& base) {
+            pdfHooks.chooseSavePdfPath = [&](QQuickWindow*, const QString& base, QSize) {
                 ++pdfPickerCalls;
                 pdfBaseArg = base;
                 return pdfReturn;

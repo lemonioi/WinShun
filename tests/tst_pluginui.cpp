@@ -2,8 +2,11 @@
 #include "Phosphor.h"
 #include "PluginUiManager.h"
 #include "PluginUiSpec.h"
+#include "SavedWindowSize.h"
 #include "SystemTheme.h"
 #include "TestJunction.h"
+#include "WindowFrame.h"
+#include "platform/WindowEffects.h"
 
 #include <QDir>
 #include <QFile>
@@ -15,6 +18,7 @@
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSGRendererInterface>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -307,6 +311,24 @@ private slots:
         QCOMPARE(name.pick(u"en"_s), u"Notes"_s);
     }
 
+    // Its new controls take the focus as they are made: whose it is has to be
+    // known by then, or the box asked for last time took it (GitHub #812).
+    void focusIsKnownBeforeTheNewControls()
+    {
+        const auto box = [](const QString& id) { return QJsonArray {QJsonObject {{u"type"_s, u"input"_s}, {u"id"_s, id}}}; };
+        const auto spec = parseOpen({{u"title"_s, u"Note"_s}, {u"focus"_s, u"name"_s}, {u"body"_s, box(u"name"_s)}}, {}, nullptr);
+        const auto update = parseUpdate({{u"focus"_s, u"key"_s}, {u"body"_s, box(u"key"_s)}}, {}, nullptr);
+        QVERIFY(spec && update);
+        PluginUiController ctrl(u"me.test"_s, u"Test"_s, false, {}, *spec, {});
+        QCOMPARE(ctrl.focusTarget(), u"name"_s);
+        QString told;
+        connect(&ctrl, &PluginUiController::treeChanged, this, [&] { told = ctrl.focusTarget(); });
+        QVERIFY(ctrl.applyUpdate(*update, {}, nullptr));
+        QCOMPARE(told, u"key"_s);
+        ctrl.replaceSpec(*spec);
+        QCOMPARE(told, u"name"_s);
+    }
+
     void editedTextNotifiesOnceOnCommit()
     {
         const auto spec = parseOpen({{u"title"_s, u"Note"_s}, {u"body"_s, QJsonArray {
@@ -509,6 +531,71 @@ private slots:
         QCOMPARE(manager.openWindowCount(), 0);
     }
 
+    // Drawn by the processor (a PC with less than 8 GB, or the setting) and
+    // maximized, a window with an alpha channel keeps its old picture on the
+    // screen, in its corner, as large as it was (win::keepAlpha).
+    void maximizedIsDrawnByTheProcessorToo()
+    {
+        QQmlApplicationEngine engine;
+        PluginUiManager::Options opts;
+        opts.engine = [&engine] { return static_cast<QQmlEngine*>(&engine); };
+        opts.pluginDisplayName = [](const QString&) { return u"最大化"_s; };
+        PluginUiManager manager(std::move(opts));
+        QString err;
+        QVERIFY2(!manager.openWindow(u"me.max"_s, {}, {
+            {u"title"_s, u"最大化"_s},
+            {u"body"_s, QJsonArray {QJsonObject {{u"type"_s, u"text"_s}, {u"text"_s, u"ok"_s}}}},
+        }, &err).isEmpty(), qUtf8Printable(err));
+        QQuickWindow* window = manager.windowFor(u"me.max"_s, u"main"_s);
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QCOMPARE(window->rendererInterface()->graphicsApi(), QSGRendererInterface::Software);
+        const QSize before = window->size();
+        QSignalSpy drawn(window, &QQuickWindow::frameSwapped);
+        const HWND hwnd = reinterpret_cast<HWND>(window->winId());
+        ::ShowWindow(hwnd, SW_MAXIMIZE);
+        QTRY_VERIFY(window->width() > before.width() && window->windowStates().testFlag(Qt::WindowMaximized));
+        drawn.clear();
+        window->update();
+        QTRY_VERIFY(!drawn.isEmpty());
+        QVERIFY(!(::GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED));
+        manager.closeAll();
+    }
+    // The settings window's ✕ only hides it: maximized then, it opens again
+    // maximized, and goes back to the size it had, not one a frame larger.
+    void hiddenWhileMaximizedKeepsItsSize()
+    {
+        QTemporaryDir dir;
+        QQuickWindow window;
+        window.setFlags(Qt::Window | Qt::FramelessWindowHint);
+        window.resize(700, 500);
+        window.create();
+        WindowFrame frame(true);
+        frame.setWindow(&window);
+        win::styleFramelessWindow(&window, false);
+        SavedWindowSize size(dir.filePath(u"state.ini"_s), u"Settings"_s);
+        size.setWindow(&window);
+        size.placeOn();
+        win::showInItsState(&window);
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const QRect normal = window.geometry();
+        const auto maximized = [&] { return window.windowStates().testFlag(Qt::WindowMaximized) && window.width() > normal.width(); };
+        window.showMaximized();
+        QTRY_VERIFY(maximized());
+        for (int i = 0; i < 2; ++i) {
+            window.hide();
+            QTRY_VERIFY(!window.isExposed());
+            size.placeOn();
+            win::showInItsState(&window);
+            QTRY_VERIFY(window.isExposed() && maximized());
+        }
+        window.showNormal();
+        QTRY_COMPARE(window.windowStates(), Qt::WindowNoState);
+        QTRY_COMPARE(window.geometry().size(), normal.size());
+        RECT rect {};
+        QVERIFY(::GetWindowRect(reinterpret_cast<HWND>(window.winId()), &rect));
+        QCOMPARE(QSize(rect.right - rect.left, rect.bottom - rect.top), (QSizeF(normal.size()) * window.devicePixelRatio()).toSize());
+    }
     void endToEndPythonPluginDrivesHostUi()
     {
         const QString python = QStandardPaths::findExecutable(u"python"_s);

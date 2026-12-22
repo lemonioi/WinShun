@@ -1,6 +1,6 @@
 // Loads the saved index and reports memory use and search timings.
 //
-//   wsbench [snapshot] [--stats] [--check] [--top] [--limit N] [--runs N] [--cancel-after MS] [--prefer exe,bat] [query ...]
+//   wsbench [snapshot] [--stats] [--check] [--top] [--limit N] [--runs N] [--cancel-after MS] [--prefer exe,bat] [--prefer-folder DIR] [query ...]
 //                      --prefer: those file types first among comparable
 //                      matches (the launcher's 优先显示的文件类型);
 //                      --stats: how the entries and names are made up;
@@ -5928,6 +5928,22 @@ int main(int argc, char* argv[])
             std::printf("newest %zu files: %zu listed (%016llx), %.1f ms (best of 10)\n", limit, listed,
                 static_cast<unsigned long long>(hash), best);
         }
+        // The first page from folders chosen for it alone (the arguments left).
+        std::vector<ws::EntryId> within;
+        for (const QString& folder : args)
+            if (const ws::EntryId id = index->findPath(folder.toStdWString()); id != ws::kNoEntry)
+                within.push_back(id);
+        if (!within.empty()) {
+            std::ranges::sort(within);
+            best = 1e9;
+            std::size_t listed = 0;
+            for (int run = 0; run < 10; ++run) {
+                t.start();
+                listed = ws::newestFiles(*index, {.limit = 256, .perFolder = 256, .perTree = 256, .within = within}, pool, {}).hits.size();
+                best = std::min(best, static_cast<double>(t.nsecsElapsed()) / 1e6);
+            }
+            std::printf("newest 256 files of %zu folders: %zu listed, %.1f ms (best of 10)\n", within.size(), listed, best);
+        }
         return 0;
     }
     if (args.removeAll(u"--stats"_s) > 0) {
@@ -6106,6 +6122,20 @@ int main(int argc, char* argv[])
             preferred.push_back(ext.toLower().toStdString());
         args.remove(at, 2);
     }
+    // --prefer-folder FOLDER (more than once): what lies in it first among
+    // comparable matches, as 优先显示的文件夹 has it (NameSearchOptions::preferredFolders).
+    std::vector<ws::EntryId> preferredFolders;
+    for (qsizetype at = args.indexOf(u"--prefer-folder"_s); at >= 0 && at + 1 < args.size(); at = args.indexOf(u"--prefer-folder"_s)) {
+        const auto lock = index->readLock();
+        const ws::EntryId id = index->findPath(ws::pathtext::pathFromText(args[at + 1]).toStdWString());
+        if (id == ws::kNoEntry) {
+            std::fprintf(stderr, "not in the index: %s\n", qPrintable(args[at + 1]));
+            return 1;
+        }
+        preferredFolders.push_back(id);
+        args.remove(at, 2);
+    }
+    std::ranges::sort(preferredFolders);
     // --inside FOLDER: typed in that folder's window (GitHub #110), each query
     // also with the folder's rows first (one pass, NameSearchOptions::
     // insideFirst), only there (a filter), and as the path typed before the
@@ -6128,7 +6158,8 @@ int main(int argc, char* argv[])
         const ws::ParsedQuery parsed = ws::parseQuery(q);
         const ws::NameMatcher matcher(parsed, autoFuzzy);
         const ws::NameSearchOptions options {
-            .limit = limit, .filter = parsed.filter, .order = order, .preferred = ws::PreferredTypes(preferred)};
+            .limit = limit, .filter = parsed.filter, .order = order, .preferred = ws::PreferredTypes(preferred),
+            .preferredFolders = preferredFolders};
         double best = 1e9;
         std::vector<double> timings;
         ws::NameSearchOutput out;

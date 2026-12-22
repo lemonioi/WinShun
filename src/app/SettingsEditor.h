@@ -3,6 +3,7 @@
 
 #include "ClipImport.h"
 #include "IndexService.h"
+#include "ReceivedFolders.h"
 #include "Settings.h"
 #include "Unc.h"
 #include "Wsl.h"
@@ -253,6 +254,15 @@ class SettingsEditor : public QObject {
     // Settings::fileExtensions does (dots, spaces, commas, any case).
     Q_PROPERTY(QString preferredTypes READ preferredTypes WRITE setPreferredTypes NOTIFY changed FINAL)
     Q_PROPERTY(bool preferredTypesDefault READ preferredTypesDefault NOTIFY changed FINAL)
+    Q_PROPERTY(QStringList preferredFolders READ preferredFolders NOTIFY changed FINAL)
+    // Those of them the index does not hold (gone, left out, on a disk not indexed): no use now.
+    Q_PROPERTY(QStringList idlePreferredFolders READ idlePreferredFolders NOTIFY idleFoldersChanged FINAL)
+    // 最近修改 lists the files in these alone (Settings::newestFolders), those the
+    // index does not hold, and the usual ones not chosen yet, a click away:
+    // {name, paths}, 微信收到的文件 with a path for each account.
+    Q_PROPERTY(QStringList newestFolders READ newestFolders NOTIFY changed FINAL)
+    Q_PROPERTY(QStringList idleNewestFolders READ idleNewestFolders NOTIFY idleFoldersChanged FINAL)
+    Q_PROPERTY(QVariantList newestFolderOffers READ newestFolderOffers NOTIFY changed FINAL)
     Q_PROPERTY(bool showModified READ showModified WRITE setShowModified NOTIFY changed FINAL)
     Q_PROPERTY(bool showModifiedTime READ showModifiedTime WRITE setShowModifiedTime NOTIFY changed FINAL)
     Q_PROPERTY(bool showFileSize READ showFileSize WRITE setShowFileSize NOTIFY changed FINAL)
@@ -299,6 +309,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool reopenWhereLeft READ reopenWhereLeft WRITE setReopenWhereLeft NOTIFY changed FINAL)
     Q_PROPERTY(bool pinnedOnTop READ pinnedOnTop WRITE setPinnedOnTop NOTIFY changed FINAL)
     Q_PROPERTY(bool keepPinned READ keepPinned WRITE setKeepPinned NOTIFY changed FINAL)
+    Q_PROPERTY(bool pinnedCloses READ pinnedCloses WRITE setPinnedCloses NOTIFY changed FINAL)
     Q_PROPERTY(bool englishOnOpen READ englishOnOpen WRITE setEnglishOnOpen NOTIFY changed FINAL)
     Q_PROPERTY(int clipboardFillSeconds READ clipboardFillSeconds WRITE setClipboardFillSeconds NOTIFY changed FINAL) // seconds, 0: off
     Q_PROPERTY(QString numberKeys READ numberKeys WRITE setNumberKeys NOTIFY changed FINAL) // ctrl | alt | off
@@ -365,6 +376,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(int clipboardMaxDays READ clipboardMaxDays WRITE setClipboardMaxDays NOTIFY changed FINAL)
     Q_PROPERTY(QString clipboardMissingFiles READ clipboardMissingFiles WRITE setClipboardMissingFiles NOTIFY changed FINAL) // keep | hide | clean
     Q_PROPERTY(bool clipboardImages READ clipboardImages WRITE setClipboardImages NOTIFY changed FINAL)
+    Q_PROPERTY(bool clipboardPrivateWindows READ clipboardPrivateWindows WRITE setClipboardPrivateWindows NOTIFY changed FINAL)
     Q_PROPERTY(bool clipboardCopySound READ clipboardCopySound WRITE setClipboardCopySound NOTIFY changed FINAL)
     Q_PROPERTY(QString clipboardScreenshots READ clipboardScreenshots WRITE setClipboardScreenshots NOTIFY changed FINAL) // all | copied | off
     Q_PROPERTY(QString clipboardClickAction READ clipboardClickAction WRITE setClipboardClickAction NOTIFY changed FINAL) // none | select | copy | paste
@@ -413,6 +425,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool clipboardKeysCustomized READ clipboardKeysCustomized NOTIFY clipboardKeysChanged FINAL)
     // Optional Windows search shortcuts (taskbar::)
     Q_PROPERTY(bool taskbarWinS READ taskbarWinS WRITE setTaskbarWinS NOTIFY changed FINAL)
+    Q_PROPERTY(bool winShiftS READ winShiftS NOTIFY changed FINAL) // Settings::winShiftS: Explorer has given up the S keys for it
     Q_PROPERTY(QString winSState READ winSState NOTIFY winSStateChanged FINAL) // as winVState, for Win+S
     Q_PROPERTY(bool taskbarStartTyping READ taskbarStartTyping WRITE setTaskbarStartTyping NOTIFY changed FINAL)
     // Win顺's own search box on the taskbar: the setting, whether Windows has
@@ -885,9 +898,8 @@ public:
     // 功能一览's rows: "search", "content", "settings" (the search box, as the
     // row says), "clipboard", or a plugin row's winshun:plugin/ link. App does it.
     Q_INVOKABLE void tryFeature(const QString& what) { emit featureRequested(what); }
-    // The window put pages away (SettingsWindow.putPagesAway): `open`, the ones
-    // left behind while it is on show; closed a while, all but the first.
-    Q_INVOKABLE void pagesPutAway(bool open) { emit pagesWentAway(open); }
+    // The window put pages away (SettingsWindow.dropPages).
+    Q_INVOKABLE void pagesPutAway() { emit pagesWentAway(); }
     QString contentIndexStatus() const { return m_contentIndexStatus; }
     QString contentIndexTone() const { return m_contentIndexTone; }
     double contentIndexProgress() const { return m_contentIndexProgress; }
@@ -1009,6 +1021,8 @@ public:
     void setClipboardMissingFiles(const QString& mode);
     bool clipboardImages() const { return m_settings.clipboardImages; }
     void setClipboardImages(bool on);
+    bool clipboardPrivateWindows() const { return m_settings.clipboardPrivateWindows; }
+    void setClipboardPrivateWindows(bool on);
     bool clipboardCopySound() const { return m_settings.clipboardCopySound; }
     void setClipboardCopySound(bool on);
     QString clipboardScreenshots() const { return m_settings.clipboardScreenshots; }
@@ -1094,6 +1108,18 @@ public:
     void setPreferredTypes(const QString& text);
     bool preferredTypesDefault() const { return m_settings.preferredTypes == Settings::defaultPreferredTypes(); }
     Q_INVOKABLE void resetPreferredTypes();
+    QStringList preferredFolders() const { return m_settings.preferredFolders; }
+    QStringList idlePreferredFolders() const { return m_idlePreferredFolders; }
+    void setIdleFolders(const QStringList& preferred, const QStringList& newest); // set by the app, which has the index
+    Q_INVOKABLE QString addPreferredFolder(); // asks for one; what is wrong with it, if anything
+    Q_INVOKABLE void removePreferredFolder(int index);
+    QStringList newestFolders() const { return m_settings.newestFolders; }
+    QStringList idleNewestFolders() const { return m_idleNewestFolders; }
+    QVariantList newestFolderOffers() const;
+    void setReceivedFolders(std::vector<receivedfolders::Found> folders);
+    Q_INVOKABLE QString addNewestFolder(); // as addPreferredFolder
+    Q_INVOKABLE void addNewestFolders(const QStringList& folders); // an offer's
+    Q_INVOKABLE void removeNewestFolder(int index);
     bool showModified() const { return m_settings.showModified; }
     void setShowModified(bool on);
     bool showModifiedTime() const { return m_settings.showModifiedTime; }
@@ -1174,6 +1200,8 @@ public:
     void setPinnedOnTop(bool on);
     bool keepPinned() const { return m_settings.keepPinned; }
     void setKeepPinned(bool on);
+    bool pinnedCloses() const { return m_settings.pinnedCloses; }
+    void setPinnedCloses(bool on);
     void setReopenWhereLeft(bool on);
     bool englishOnOpen() const { return m_settings.englishOnOpen; }
     void setEnglishOnOpen(bool on);
@@ -1258,6 +1286,7 @@ public:
     Q_INVOKABLE void refreshNumberKeys();
 
     bool taskbarWinS() const { return m_settings.taskbarWinS; }
+    bool winShiftS() const { return m_settings.winShiftS; }
     void setTaskbarWinS(bool on);
     QString winSState() const { return m_winSState; }
     void setWinSState(const QString& state, bool canRestartExplorer); // set by the app
@@ -1581,7 +1610,7 @@ signals:
     void contentIndexStatusChanged();
     void monitorChanged();
     void giveBackMemoryRequested();
-    void pagesWentAway(bool open);
+    void pagesWentAway();
     void indexFolderChanged();
     void recordingHotkeyChanged(); // the app suspends its hotkeys meanwhile
     void autostartChanged();
@@ -1626,6 +1655,7 @@ signals:
     void foldersChanged();
     void drivesChanged();
     void folderVerifyRequested(const QString& path); // as IndexService has it (FolderStatus::path)
+    void idleFoldersChanged();
     void signInRequested(const QString& path); // a share, or "\\host"
     void signedIn(const QString& path, const QString& problem); // empty problem: connected
     void mcpStatusChanged();
@@ -1743,6 +1773,9 @@ private:
     QStringList m_wslStarting;
     QHash<QString, QString> m_wslStartProblems;
     std::vector<IndexService::FolderStatus> m_folderStatuses;
+    QStringList m_idlePreferredFolders;
+    QStringList m_idleNewestFolders;
+    std::vector<receivedfolders::Found> m_receivedFolders; // read as the window opens
     std::vector<Settings::KnownFolder> m_knownFolders; // read with the window, again as it opens (refreshKnownPlaces)
     QStringList m_foldersAnnounced; // as foldersChanged() last had them
     QList<NetworkShare> m_sharesAnnounced;

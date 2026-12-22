@@ -68,6 +68,7 @@
 #include "ShortcutAgain.h"
 #include "SettingsCommand.h"
 #include "SettingsEditor.h"
+#include "SeasonalTheme.h"
 #include "Switches.h"
 #include "SystemCatalog.h"
 #include "SystemTheme.h"
@@ -247,27 +248,6 @@ bool isDarkMode()
     return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
 }
 
-void prepareBackdrop(QQuickWindow* window)
-{
-    // Without Mica too (Windows 10) wherever Direct3D draws: a swap chain
-    // without alpha is not scaled, and the frame in which its size and the
-    // window's differ (every time the window grows or shrinks) had the
-    // difference filled black: the box typed open in a folder flashed black
-    // under its rows (GitHub #234). With alpha it is a composition swap
-    // chain, stretched for that frame. The software renderer has none.
-    if (!SystemTheme::backdropAvailable() && QQuickWindow::graphicsApi() != QSGRendererInterface::Direct3D11)
-        return;
-    const auto keepAlpha = [window] {
-        QSurfaceFormat format = window->requestedFormat();
-        if (format.alphaBufferSize() < 8) {
-            format.setAlphaBufferSize(8);
-            window->setFormat(format);
-        }
-    };
-    keepAlpha();
-    QObject::connect(window, &QQuickWindow::colorChanged, window, keepAlpha);
-}
-
 QString statePath()
 {
     return Settings::dataDir() + u"\\state.ini"_s;
@@ -443,6 +423,7 @@ App::App()
     connect(&m_idleCacheTrim, &QTimer::timeout, this, [this] {
         ThumbnailProvider::trimCache(4LL * 1024 * 1024);
         ClipThumbnailProvider::trimCache(4LL * 1024 * 1024);
+        FileIconProvider::trimCache(4LL * 1024 * 1024);
         PhosphorGlyph::clearMaskCache();
         QPixmapCache::clear();
         if (m_qml)
@@ -564,6 +545,8 @@ bool App::start(const StartOptions& options)
     // Updated from a version without the clipboard history: tell about it once.
     const bool clipboardIsNew = !firstRun && !Settings::hasClipboardSettings();
     m_settings.load();
+    if (m_settings.unread)
+        m_settingsReload.start(); // until it can be read: reloadSettings
     filemanager::setProgramMemory(statePath()); // a portable file manager seen running is known when closed too
     filemanager::setRustyfilesOff([app = QPointer(this)] { // on the file-manager workers
         QMetaObject::invokeMethod(qApp, [app] { if (app) app->rustyfilesStateOff(); }, Qt::QueuedConnection);
@@ -811,6 +794,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     connect(m_index.get(), &IndexService::stateChanged, this, &App::applyIndexFolder);
     connect(m_index.get(), &IndexService::sharesChanged, this, &App::refreshShareStatuses);
     connect(m_index.get(), &IndexService::foldersChanged, this, &App::refreshFolderStatuses);
+    connect(m_index.get(), &IndexService::stateChanged, this, &App::refreshIdleFolders);
     // Shares that could not be reached are tried again when the network changes.
     m_network = std::make_unique<NetworkNotifier>([index = m_index.get()] { index->shares().networkChanged(); });
     m_idleTrim = std::make_unique<IdleTrim>([this]() -> const char* {
@@ -962,9 +946,10 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     m_preview = std::make_unique<FilePreview>();
     m_preview->setWindowFactory([this] { return createPreviewWindow(); });
     m_launcher->setPreview(m_preview.get());
-    // Done with it (a result opened, a command run): hidden, unless pinned.
+    // Done with it (a result opened, a command run): hidden, unless pinned to
+    // stay for the next one too.
     connect(m_launcher.get(), &Launcher::dismissRequested, this, [this] {
-        if (!m_launcher->pinned())
+        if (!m_launcher->pinned() || (m_settings.keepPinned && m_settings.pinnedCloses))
             hideLauncher();
         else
             launcherOpenedSomething();
@@ -1038,6 +1023,24 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     connect(m_launcher.get(), &Launcher::editPictureRequested, this,
         [this](const QString& path) { pictureAction(u"edit"_s, 0, path, false); });
     connect(m_launcher.get(), &Launcher::settingsRequested, this, [this] { showSettings(); });
+    connect(m_launcher.get(), &Launcher::seasonalFullThemeAccepted, this, [this] {
+        const QString holiday = SystemTheme::seasonalHoliday();
+        const QString key = seasonal::holidayKey(holiday);
+        m_settings.seasonalFullTheme = true;
+        if (!key.isEmpty())
+            m_settings.seasonalPrompted = key;
+        m_settings.save();
+        applyAppearance();
+        if (m_settingsEditor)
+            m_settingsEditor->setSeasonalFullTheme(true);
+    });
+    connect(m_launcher.get(), &Launcher::seasonalPromptDismissed, this, [this] {
+        const QString holiday = SystemTheme::seasonalHoliday();
+        const QString key = seasonal::holidayKey(holiday);
+        if (!key.isEmpty())
+            m_settings.seasonalPrompted = key;
+        m_settings.save();
+    });
     connect(m_launcher.get(), &Launcher::shortcutSettingsRequested, this, &App::showShortcutSettings);
     connect(m_launcher.get(), &Launcher::uiSizeStepRequested, this, [this](int delta) { stepUiSize(delta, false); });
     // Only the chosen folders are indexed (GitHub #52): the notes under the results.
@@ -1218,6 +1221,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         const std::shared_ptr<const AppList> apps = m_apps->apps();
         return apps ? startMenuNameOf(*apps, programPath) : QString();
     };
+    clipCallbacks.isBrowser = &shell::isBrowser;
     clipCallbacks.reused = [this](qint64 id) { // pasted from the history: it moves up
         QMetaObject::invokeMethod(this, [this, id] {
             if (!m_settings.clipboard || !m_clipStore->isOpen())
@@ -1406,13 +1410,11 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     connect(m_sync.get(), &SettingsSync::stateChanged, this, [this] { m_backup->setSync(m_sync->state()); });
     m_updater->setChinese(m_language == u"zh");
     connect(m_updater.get(), &Updater::changed, this, [this] {
-        // Where the tray's badge is, the footer's word is too: the one place
-        // seen with the icon off or folded away, or the notice missed.
+        // Where the tray's badge is for a newer Win顺, the footer's word is
+        // too: the one place seen with the icon off or folded away, or the
+        // notice missed. Not for plugins: most go in by themselves.
         m_launcher->setUpdateVersion(m_updater->badge() ? m_updater->availableVersion() : QString());
-        if (!m_messages)
-            return;
-        m_messages->setTrayIconBadge(m_updater->badge());
-        m_messages->setTrayTooltip(trayTooltip());
+        refreshTrayBadge();
     });
     connect(m_launcher.get(), &Launcher::updateRequested, this, [this] { showUpdate(); });
     // A notice nobody could be shown is not counted as given (the next one
@@ -1455,6 +1457,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
             if (m_updater->installStage().isEmpty())
                 m_pluginUpdates->unfollow(); // cancelled or failed: this version stays
         });
+        connect(m_pluginUpdates.get(), &PluginUpdates::changed, this, &App::refreshTrayBadge);
     }
     m_updater->setPluginsUpdated(m_pluginsUpdatedAtStart);
     m_updater->afterStart();
@@ -1503,7 +1506,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
                 m_holdTimer.start();
             }
         } else if (id == kWinSHotkeyId)
-            toggleAtTaskbar(false);
+            m_settings.taskbarWinS ? toggleAtTaskbar(false) : openWindowsSearch();
         else if (id == kScreenClipHotkeyId)
             startScreenClip();
         else if (id == kFolderMenuHotkeyId)
@@ -1518,10 +1521,9 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
             settingsHotkey();
         else if (id == kDropPieHotkeyId)
             dropPieForSelection();
-        else if (id >= kPreviewHotkeyId && id < kPreviewHotkeyId + 5) {
-            constexpr UINT kKeys[] {VK_ESCAPE, VK_DELETE, VK_F2, 'C', 'A'};
+        else if (id >= kPreviewHotkeyId && id < kPreviewHotkeyId + int(std::size(kPreviewHolds))) {
             if (m_quickLook)
-                m_quickLook->heldKey(kKeys[id - kPreviewHotkeyId]);
+                m_quickLook->heldKey(kPreviewHolds[id - kPreviewHotkeyId].vk);
         } else if (id != kDialogJumpHotkeyId) {
             beginTrigger(TriggerSource::Hotkey, pressedAt);
             toggleLauncher(true, pressedAt);
@@ -1541,6 +1543,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
             applyClipboardHotkeys();
             applyTaskbarHotkeys();
             applyWinKeyedHotkeys(); // ours, as the user chose them, if Explorer left them
+            renewFolderWatch();
         });
     };
     callbacks.commandReceived = [this](const QString& command) { handleCommand(command); };
@@ -1638,6 +1641,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     m_volumeNotifier = std::make_unique<VolumeNotifier>(m_messages->hwnd(), std::move(volumeCallbacks));
     connect(m_index.get(), &IndexService::volumesChanged, this,
         [this] { m_volumeNotifier->track(m_index->heldVolumeRoots()); });
+    m_messages->setTrayIconBadge(trayBadge());
     m_messages->showTrayIcon(trayTooltip());
 
     // The button on the taskbar (WinShunSearch.exe) sets it: over the taskbar,
@@ -1755,6 +1759,8 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         showLauncher(options.query);
     QTimer::singleShot(1s, this, &App::prewarmLauncher);
     QTimer::singleShot(1500ms, this, &App::prewarmClipboard);
+    // Once the rush of a computer starting up is over.
+    QTimer::singleShot(60s, this, [this] { m_fontListing = std::jthread(&uifont::listEveryFont); });
     return true;
 }
 
@@ -1764,9 +1770,9 @@ bool App::createWindow()
     m_qml->addImageProvider(u"fileicon"_s, new FileIconProvider); // engine takes ownership
     m_qml->addImageProvider(u"thumbnail"_s, new ThumbnailProvider); // result rows' pictures, videos, PDFs
     m_qml->addImageProvider(u"clipthumb"_s, new ClipThumbnailProvider); // clipboard rows' pictures
-    m_qml->addImageProvider(u"preview"_s, m_preview->imageProvider()); // the picture in the preview (Alt+P)
-    m_qml->addImageProvider(u"panepreview"_s, m_launcher->contentPane()->filePreview()->imageProvider()); // the search panel's 预览 tab
-    m_qml->addImageProvider(u"clippreview"_s, m_clipboard->filePreview()->imageProvider()); // a copied file, beside the clipboard's list
+    m_preview->addImageProviders(m_qml.get()); // the picture in the preview (Alt+P)
+    m_launcher->contentPane()->filePreview()->addImageProviders(m_qml.get()); // the search panel's 预览 tab
+    m_clipboard->filePreview()->addImageProviders(m_qml.get()); // a copied file, beside the clipboard's list
     m_placement = std::make_unique<Placement>(Settings::dataDir() + u"\\state.ini"_s, u"Launcher"_s);
     m_placement->setAnimated(m_settings.openAnimation); // 弹出动画 (applySettings came before it)
     m_frame = std::make_unique<WindowFrame>(false);
@@ -1807,7 +1813,7 @@ bool App::createWindow()
         format.setSwapInterval(0);
         m_window->setFormat(format);
     }
-    prepareBackdrop(m_window);
+    win::keepAlpha(m_window);
     m_window->create(); // native handle now, so DWM styling applies before the first show
     m_window->installEventFilter(this);
     diagnostics::watchWindow(m_window, u"launcher"_s);
@@ -1963,7 +1969,7 @@ bool App::createClipWindow()
     connect(window, &QQuickWindow::sceneGraphInitialized, this, [] {
         qos::keepCurrentThreadResponsive(); // QSGRenderThread: stay off EcoQoS after long idle
     }, Qt::DirectConnection);
-    prepareBackdrop(window);
+    win::keepAlpha(window);
     window->create();
     window->installEventFilter(this); // the Menu key, pasting into its search box
     styleWindow(window, SystemTheme::backdropAvailable());
@@ -2041,8 +2047,7 @@ QQuickWindow* App::createPreviewWindow()
 QQuickWindow* App::createQuickLookWindow()
 {
     // Its pictures from the preview there is now (turned off and on, a new one).
-    m_qml->removeImageProvider(u"quicklook"_s);
-    m_qml->addImageProvider(u"quicklook"_s, m_quickLook->preview()->imageProvider());
+    m_quickLook->preview()->addImageProviders(m_qml.get());
     return makePreviewWindow(*m_quickLook->preview(), m_quickLook.get(), m_quickLookFrame, u"QuickLook"_s);
 }
 
@@ -2064,7 +2069,7 @@ QQuickWindow* App::makePreviewWindow(
         delete object;
         return nullptr;
     }
-    prepareBackdrop(window);
+    win::keepAlpha(window);
     window->create();
     styleWindow(window, SystemTheme::backdropAvailable());
     win::setDarkFrame(window, isDarkMode());
@@ -2314,6 +2319,8 @@ void App::applyAppearance()
     SystemTheme::setSearchShadow(m_settings.searchShadow); // 搜索框阴影 (GitHub #412)
     applySearchShadow(); // not made yet the first time: applyTheme sets it then
     SystemTheme::setUiStyle(m_settings.uiStyle);
+    SystemTheme::setSeasonalMode(m_settings.seasonalTheme);
+    SystemTheme::setSeasonalFullTheme(m_settings.seasonalFullTheme);
     SystemTheme::setGlassAppearance(m_settings.glassTransparency, m_settings.glassClarity);
     SystemTheme::setWallpaper(m_settings.wallpaperPath, m_settings.wallpaperOpacity);
     SystemTheme::setHoverTips(m_settings.hoverTips); // 悬停提示 (GitHub #368)
@@ -2484,7 +2491,32 @@ QString App::trayTooltip() const
                                     : tr("%1 · 保持唤醒").arg(tip);
     if (m_updater && m_updater->badge())
         tip = tr("%1 · 有新版本 %2").arg(tip, m_updater->availableVersion());
+    else if (const int plugins = m_pluginUpdates ? m_pluginUpdates->count() : 0; plugins > 0)
+        tip = tr("%1 · %n 个插件有新版本", "", plugins).arg(tip);
     return tip;
+}
+
+// The dot on the tray icon: a newer Win顺, or plugin versions waiting for the
+// user (自动更新插件 off, new permissions, a failed try), which the tray
+// menu's first line and the settings' 插件 then show. Only seen in the menu
+// and the open settings before, missed by whoever opened neither.
+bool App::trayBadge() const
+{
+    return (m_updater && m_updater->badge()) || (m_pluginUpdates && m_pluginUpdates->count() > 0);
+}
+
+void App::refreshTrayBadge()
+{
+    if (!m_messages)
+        return;
+    const bool badge = trayBadge();
+    if (badge != m_trayBadge) {
+        m_trayBadge = badge;
+        qInfo().noquote() << "Tray: the dot" << (badge ? u"on"_s : u"off"_s) << "- a newer WinShun:" << (m_updater && m_updater->badge())
+                          << "plugins waiting:" << (m_pluginUpdates ? m_pluginUpdates->count() : 0);
+    }
+    m_messages->setTrayIconBadge(badge);
+    m_messages->setTrayTooltip(trayTooltip());
 }
 
 // "双击 Ctrl", "双击左 Alt", "双击 Shift": the key as set. Without the
@@ -2553,12 +2585,12 @@ void App::applySettings(bool initial)
     const bool clipboardCoreChanged = globalHotkeysChanged
         || changed([](const Settings& s) {
             return std::tie(s.clipboard, s.clipboardMaxItems, s.clipboardMaxDays, s.clipboardKeepPlace,
-                s.clipboardDuplicates, s.clipboardMissingFiles, s.clipboardImages, s.clipboardExcludedApps,
+                s.clipboardDuplicates, s.clipboardMissingFiles, s.clipboardImages, s.clipboardPrivateWindows, s.clipboardExcludedApps,
                 s.clipboardDoubleTap, s.clipboardKeys);
         });
     const bool taskbarChanged = globalHotkeysChanged
         || changed([](const Settings& s) {
-            return std::tie(s.taskbarStartTyping, s.taskbarSearchBox, s.taskbarSearchBoxStyle, s.taskbarSearchBoxSide,
+            return std::tie(s.winShiftS, s.taskbarStartTyping, s.taskbarSearchBox, s.taskbarSearchBoxStyle, s.taskbarSearchBoxSide,
                 s.explorerTyping, s.explorerTypingFrame, s.opusTyping, s.oneCommanderTyping, s.arkeTyping,
                 s.desktopTyping, s.pasteFileEnabled, s.pasteFileCtrlV, s.spacePreview, s.spacePreviewFolders,
                 s.spacePreviewSkipTypes, s.dialogBar, s.dialogTyping);
@@ -2618,7 +2650,9 @@ void App::applySettings(bool initial)
     m_updater->setAutomatic(m_settings.autoUpdate);
     m_updater->setReporting(m_settings.usageReport);
     if (m_pluginUpdates
-        && (pluginsListChanged || changed([](const Settings& s) { return std::tie(s.pluginAutoUpdate, s.pluginDeveloperMode); }))) {
+        && (pluginsListChanged
+            || changed([](const Settings& s) { return std::tie(s.autoUpdate, s.pluginAutoUpdate, s.pluginDeveloperMode); }))) {
+        m_pluginUpdates->setChecks(m_settings.autoUpdate);
         m_pluginUpdates->setAutomatic(m_settings.pluginAutoUpdate);
         m_pluginUpdates->setPolicy(m_settings.pluginDeveloperMode, m_settings.plugins);
     }
@@ -2661,6 +2695,14 @@ void App::applySettings(bool initial)
     m_launcher->results()->setShowModifiedTime(m_settings.showModifiedTime);
     if (changed([](const Settings& s) { return s.preferredTypes; }))
         m_launcher->setPreferredTypes(m_settings.preferredTypes);
+    if (changed([](const Settings& s) { return s.preferredFolders; })) {
+        m_launcher->setPreferredFolders(m_settings.preferredFolders);
+        refreshIdleFolders();
+    }
+    if (changed([](const Settings& s) { return s.newestFolders; })) {
+        m_launcher->setNewestFolders(m_settings.newestFolders);
+        refreshIdleFolders();
+    }
     m_launcher->setFolderKeyword(m_settings.folderKeyword);
     if (changed([](const Settings& s) { return std::tie(s.excludedTypes, s.excludedFileNames); }))
         m_launcher->setExcludedFiles(m_settings.excludedTypes, m_settings.excludedFileNames);
@@ -2807,6 +2849,7 @@ void App::giveMemoryBack()
         QMetaObject::invokeMethod(m_settingsWindow, "trimUnusedPagesNow");
     ThumbnailProvider::trimCache(2LL * 1024 * 1024);
     ClipThumbnailProvider::trimCache(2LL * 1024 * 1024);
+    FileIconProvider::trimCache(2LL * 1024 * 1024);
     PhosphorGlyph::clearMaskCache();
     QPixmapCache::clear();
     win::trimD3d11Device(m_window);

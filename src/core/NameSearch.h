@@ -54,6 +54,15 @@ private:
     std::array<Key, kMax> m_keys {};
 };
 
+// The depth past which a match loses nothing more for being deep.
+inline constexpr int kDeepest = 12;
+
+// What a match in a folder listed first scores more
+// (NameSearchOptions::preferredFolders), past whatever names differ by: a
+// smaller one put 采购合同 of the user's own folder under two hundred
+// 合同模板 (1), (2)… elsewhere, for the word at their start.
+inline constexpr int kPreferredFolderBonus = 200;
+
 struct NameHit {
     EntryId id = kNoEntry;
     int score = 0;
@@ -116,6 +125,13 @@ struct NameSearchOptions {
     // programs are, C:\Windows\System32\curl.exe. Only for the best match
     // (RankBy::Match, SortKey::Rank): by time or by a column, left aside.
     PreferredTypes preferred;
+    // The folders listed first (优先显示的文件夹, GitHub #784; sorted ids):
+    // what is named just what was typed, then these folders and what lies in
+    // them, at any depth, then the rest, each in its order. A system, program
+    // or tool folder in one of them (node_modules) is the rest's, unless the
+    // folder chosen is one itself; so is what is named just so in one
+    // elsewhere, but a program (`preferred`). Only for the best match.
+    std::vector<EntryId> preferredFolders;
     // Normally only shown entries are returned (while counting matches left
     // out by hiddenFolders or excluded file rules); the other modes return
     // one of those left-out sets alone on demand.
@@ -152,6 +168,13 @@ NameSearchOutput searchNames(const FileIndex& index, const NameMatcher& matcher,
 // Caller holds index.readLock() or index.longReadLock().
 bool warmSearchAccel(const FileIndex& index, WorkerPool& pool = WorkerPool::sharedNamesPool());
 
+// For tests: the distinct-name pass with an explicit limit (0 = unlimited;
+// search() derives it as max(distinctNames / 4, 4096)). Returns the number of
+// matched names held; overLimit says the pass stopped past maxMatches without
+// materializing the result vector.
+std::size_t matchDistinctNamesAccelForTest(const FileIndex& index, const NameMatcher& matcher, std::size_t maxMatches,
+    WorkerPool& pool, bool& overLimit);
+
 struct NewestOptions {
     std::size_t limit = 5;
     // The folders those files are in instead, each once (a folder's own time
@@ -170,6 +193,11 @@ struct NewestOptions {
     std::vector<std::string> excludedExtensions;
     std::vector<std::string> excludedFileNames;
     std::shared_ptr<const HiddenFolders> hiddenFolders; // ParsedQuery::hiddenFolders
+    // Only files in one of these folders, at any depth; sorted, empty: any
+    // file. A tool folder, build folder or hidden one is left out as
+    // elsewhere, unless the one chosen is such itself or in one: WeCom
+    // (企业微信) keeps the files it receives in a folder named Cache.
+    std::vector<EntryId> within;
 };
 
 struct NewestOutput {

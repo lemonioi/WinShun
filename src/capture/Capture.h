@@ -12,6 +12,7 @@
 #include "GraphicsLoss.h"
 #include "LongCapture.h"
 #include "PictureElements.h"
+#include "PictureSave.h"
 #include "PinManager.h"
 #include "Recorder.h"
 #include "SizePresets.h"
@@ -27,6 +28,8 @@
 #include <QTimer>
 
 #include <windows.h>
+#include <d3d11.h>
+#include <wrl/client.h>
 
 #include <chrono>
 #include <functional>
@@ -43,26 +46,15 @@ class QScreen;
 
 namespace ws::capture {
 
-// A picture written as PNG off the GUI thread (`thread` joined first: one at
-// a time), into `path`, or with none into the Screenshots folder named for
-// now (WinShun_yyyyMMdd_HHmmss.png); `done(path, error)` back on `context`'s
+// A picture written off the GUI thread (`thread` joined first: one at a
+// time), into `path`, or with none as `prefs` has it: into that folder, named
+// for now, as that kind of file; `done(path, error)` back on `context`'s
 // thread. The capture's Ctrl+S and the pins' 保存 / 另存为… alike. With
 // `hdr` (the picture's pixels as an HDR monitor showed them), a JPEG XR
 // beside it, of the same name (GitHub #133).
 void saveImage(std::jthread& thread, QObject* context, const QImage& image, const QString& path,
-    std::function<void(const QString& path, const QString& error)> done, const QString& folder = {},
-    std::shared_ptr<const HdrPixels> hdr = {}, const QString& nameFormat = {}, const QString& sourceApp = {});
-
-// Output format preselected in the native Save As dialog (the user can still
-// switch to any other listed format in the dialog's type dropdown).
-enum class SaveFormat { Png, Pdf, Jpeg, Bmp, Tiff };
-
-// Native Save As dialog offering PNG, PDF, JPEG, BMP, and TIFF.
-// `suggestedBaseName` is an optional stem (without extension); when empty, a
-// timestamped screenshot name (from `nameFormat`, default WinShun_yyyyMMdd_HHmmss) is generated.
-QString choosePictureSavePath(HWND owner, const QString& title, SaveFormat defaultFormat = SaveFormat::Png,
-    const QString& suggestedBaseName = {}, const QString& nameFormat = {}, QSize imageSize = {},
-    const QString& sourceApp = {});
+    std::function<void(const QString& path, const QString& error)> done, const SavePrefs& prefs = {},
+    std::shared_ptr<const HdrPixels> hdr = {}, const QString& sourceApp = {});
 
 // Native Save As for a screenshot window. Empty means cancelled.
 QString chooseScreenshotSavePath(QQuickWindow* owner, SaveFormat defaultFormat = SaveFormat::Png,
@@ -105,19 +97,21 @@ public:
         // F4, 挂到晾衣绳: in the screenshot history as record() puts it, and on
         // the line whether or not the others hang by themselves.
         std::function<void(const QImage&, const QByteArray& project, const Read& read)> hang;
+        // Alt+D, 加入拼图 (#802): into the 拼图 window; `where` it was on the
+        // screen (physical, virtual desktop). Not in the history: what is made of it is.
+        std::function<void(const QImage&, const QRect& where)> collage;
         // Any completed regular capture or restored draft: fed into PinHistory (#446).
         std::function<void(CapturedShot)> captured;
         // What the annotation tools remember ([Capture] AnnotateStyles, JSON):
         // read when a capture starts, written when one ends with a change.
         std::function<QString()> annotateStyles;
         std::function<void(const QString&)> annotateStylesChanged;
-        // The annotation tool last in hand ([Capture] LastTool, annot::kindName()):
-        // read when a capture starts, written when one ends with another.
-        std::function<QString()> lastTool;
-        std::function<void(const QString&)> lastToolChanged;
+        // The annotation tools last in hand ([Capture] LastTool, annot::kindName(),
+        // newest first): read when a capture starts, written when one ends with others.
+        std::function<QStringList()> lastTools;
+        std::function<void(const QStringList&)> lastToolsChanged;
         std::function<void(const QString&)> copyColor; // C: "#RRGGBB"
-        std::function<QString()> saveFolder;
-        std::function<QString()> saveNameFormat;
+        std::function<SavePrefs()> savePrefs;
         std::function<void(const QString& path, const QString& error)> saved; // Ctrl+S
         std::function<void()> ended; // the overlays are gone and the memory let go of
         // 识别文字: the picture, the scale of the monitor it was on, where it
@@ -155,10 +149,9 @@ public:
         // The pins (the app's: they outlive the capture's pictures, and a
         // file can be pinned with the capture off). Made when first asked for.
         std::function<PinManager*()> pins;
-        // 长截图: the stitched picture, for the editing window; 复制诊断信息's text;
-        // its frames are about to begin (a notice of ours on the screen goes).
+        // 长截图: the stitched picture, for the editing window; its frames are
+        // about to begin (a notice of ours on the screen goes).
         std::function<void(const QImage&)> longCapture;
-        std::function<void(const QString&)> copyText;
         std::function<void()> longStarting;
         // 二维码: the texts of the QR codes read in the selection (empty: none was
         // found) and where the selection was (physical, virtual desktop).
@@ -184,6 +177,8 @@ public:
         // graphics resources: memory can be returned to Windows.
         std::function<void()> historyWritten;
         std::function<void()> graphicsReleased;
+        // Windows is short of memory: nothing is kept only to be quicker.
+        std::function<bool()> memoryShort;
     };
 
     Capture(QQmlEngine* engine, Callbacks callbacks, QObject* parent = nullptr);
@@ -192,6 +187,8 @@ public:
     void setCopyOnSelect(bool on) { m_session.setCopyOnSelect(on); }
     void setKeepTool(bool on) { m_session.setKeepTool(on); }
     void setGridLines(bool on) { m_session.setGridLines(on); }
+    // How thick the frame round the selection is, the long screenshot's and the recording's too ([Capture] LineWeight, #823).
+    void setLineWeight(LineWeight weight);
     void setMagnifier(bool on)
     {
         m_session.setMagnifier(on);
@@ -203,6 +200,8 @@ public:
     // The 晾衣绳 is on: 挂到晾衣绳 is offered (its button, its key, its hint).
     void setLineAvailable(bool on) { m_session.setLineAvailable(on); }
     void setToolbarOrder(const QString& order) { m_session.setToolbarOrder(order); }
+    void setButtonFamilies(bool together) { m_session.setButtonFamilies(together); }
+    void setToolbarFoldSecondRow(bool folded) { m_session.setToolbarFoldSecondRow(folded); }
     // The shortcut hints in a corner of the capture ([Capture] KeyHints).
     void setKeyHints(bool on) { m_session.setKeyHints(on); }
     void setKeys(const CaptureKeys& keys)
@@ -213,7 +212,8 @@ public:
             m_long->setKeys(keys);
     } // the pin and save keys (#187, #752)
     // A save folder was chosen: Save goes straight into it, 另存为… asks (#194).
-    void setSaveDirect(bool on) { m_session.setSaveDirect(on); }
+    // The long screenshot's save key alike.
+    void setSaveDirect(bool on);
     // The mouse cursor drawn into the frozen picture ([Capture] IncludeCursor).
     void setIncludeCursor(bool on) { m_includeCursor = on; }
     // On an HDR monitor, saving writes an HDR file (.jxr) beside the PNG too
@@ -297,14 +297,17 @@ public:
     void prewarm(std::chrono::milliseconds after);
     // How long the overlays' graphics devices are kept after the last
     // capture: captures until then show in 0.1 s; after it the devices go too
-    // (two monitors, NVIDIA: 65 MB of commit) and the next capture makes them
-    // again. Startup prewarm without a capture releases much sooner (15 s).
+    // (two monitors, NVIDIA: 65 MB of commit), but for an empty one that keeps
+    // the driver loaded, and the next capture makes them again. Startup
+    // prewarm without a capture releases much sooner (15 s).
     void setGraphicsKeptFor(std::chrono::milliseconds idle)
     {
         m_graphicsKeptFor = idle;
         m_graphicsKeptCustom = true;
         m_release.setInterval(idle);
     }
+    // Windows got short of memory: the empty device goes as well.
+    void releaseStandby() { m_standby.Reset(); }
 
     // 贴上最近一次截图 (the tray menu). When PinHistory is enabled the app
     // already keeps a compressed history and never calls pinLast(), so the
@@ -359,13 +362,14 @@ private:
     // those that read words.
     static std::optional<CaptureSession::Action> pictureAction(QuickPurpose purpose);
 
-    Grabber& grabber();
+    const std::shared_ptr<Grabber>& grabber();
     void buildOverlays(bool warmWithGrab = false);
     void destroyOverlays();
     void screensChanged(); // monitors came, went or changed: everything made again
     void triggerQuick(QuickPurpose purpose);
     void start(QuickPurpose purpose = QuickPurpose::None);
     QString quickNotice() const; // what the picking says by the pointer
+    void selectAgain(const QRect& region); // 改选区 on a long screenshot: a capture with its region selected
     void show();
     void frameDrawn(QQuickWindow* window);
     void finish(CaptureSession::Action action, int screen, const QRect& rect);
@@ -417,7 +421,7 @@ private:
 
     QQmlEngine* m_engine;
     Callbacks m_callbacks;
-    std::unique_ptr<Grabber> m_grabber;
+    std::shared_ptr<Grabber> m_grabber; // let go of by releaseOverlayGraphics; a long capture keeps its own until it ends
     // After the grabber: its thread streams the frames, so it goes first.
     CaptureKeys m_keys;
     std::unique_ptr<LongCapture> m_long;
@@ -456,6 +460,8 @@ private:
     QuickPurpose m_quickPurpose = QuickPurpose::None; // this capture is triggerOcr()'s, triggerPin()'s or triggerCopy()'s
     Whole m_whole = Whole::None; // the capture about to start is triggerWhole()'s
     std::optional<CaptureSession::Action> m_wholeAfter; // what it does once its selection is on the screen
+    QRect m_again; // the capture about to start is selectAgain()'s: its region
+    QString m_openingNotice; // said by the selection once the overlays show
     QElapsedTimer m_countClock;
     QTimer m_countTimer;
     int m_countTotal = 0;
@@ -482,6 +488,8 @@ private:
     bool m_capturedOnce = false;
     bool m_builtAtHotkey = false; // this capture made its overlays (none prewarmed): the diagnostics
     bool m_graphicsMade = false; // this capture made the overlays' graphics devices again: the diagnostics
+    bool m_driverKept = false; // with the driver still loaded: the diagnostics
+    Microsoft::WRL::ComPtr<ID3D11Device> m_standby; // while the overlays have none: releaseOverlayGraphics
     HWND m_flyout = nullptr; // the Start menu or a shell flyout in front at the hotkey, closing
     HMONITOR m_flyoutMonitor = nullptr;
     // Task View (Win+Tab) or its kind in front at the hotkey (win::isShellView):

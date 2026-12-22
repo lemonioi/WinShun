@@ -50,6 +50,7 @@ Column {
         { value: "save", text: qsTr("保存") },
         { value: "pin", text: qsTr("贴图") },
         { value: "hang", text: qsTr("挂到晾衣绳") },
+        { value: "collage", text: qsTr("加入拼图") },
         { value: "ocr", text: qsTr("识别文字") },
         { value: "ocrcopy", text: qsTr("识别文字并复制") },
         { value: "ocrsearch", text: qsTr("识别文字并搜索") },
@@ -90,6 +91,56 @@ Column {
         }
     }
 
+    // Under a shortcut: what went wrong registering it. Win+Shift+S is Windows' own
+    // (GitHub #820): why, and the button that takes it or gives it back.
+    component HotkeyNote: Column {
+        id: note
+
+        property string hotkey
+        property string error
+        property bool first // the page's first shortcut: also says that the key is still taken when none here uses it
+        readonly property string who: card.editor.winShiftS
+        readonly property string winShiftS: {
+            if (hotkey !== "Win+Shift+S")
+                return first && who === "lent" && !card.editor.winShiftSUsed ? "unused" : ""
+            if (who === "lent")
+                return error.length > 0 ? "" : "lent"
+            return who === "busy" || who === "waiting" || (error.length > 0 && who !== "taken") ? who : ""
+        }
+        readonly property string words: {
+            switch (winShiftS) {
+            case "windows": return qsTr("Win+Shift+S 平时归 Windows 的截图工具。接管后按它就用这里的截图，Win+S 照旧打开 Windows 搜索；Win顺 没运行时，这两个键都没有反应。接管时资源管理器会重启，打开的文件夹窗口会关闭")
+            case "failed": return qsTr("没能修改 Windows 的设置，Win+Shift+S 还归 Windows 的截图工具")
+            case "busy": return qsTr("正在重启资源管理器，马上就好…")
+            case "waiting": return qsTr("资源管理器重启后生效，重新登录 Windows 也行")
+            case "lent": return qsTr("已从 Windows 接管，Win+S 照旧打开 Windows 搜索。还给 Windows 时资源管理器会重启，打开的文件夹窗口会关闭")
+            case "unused": return qsTr("Win+Shift+S 还由 Win顺 接管着，现在按它打开 Windows 的截图工具。还给 Windows 时资源管理器会重启，打开的文件夹窗口会关闭")
+            default: return error
+            }
+        }
+
+        width: parent.width
+        spacing: 8
+
+        Text {
+            objectName: "captureHotkeyNote"
+            width: parent.width
+            text: note.words
+            color: note.winShiftS === "" || note.winShiftS === "failed" ? Theme.danger : Theme.subtext
+            font.pixelSize: Theme.fontCaption
+            wrapMode: Text.Wrap
+        }
+        FlatButton {
+            objectName: "captureWinShiftSButton"
+            readonly property bool back: note.winShiftS === "lent" || note.winShiftS === "unused"
+
+            dpr: card.dpr
+            visible: note.winShiftS !== "" && note.winShiftS !== "busy"
+            text: back ? qsTr("还给 Windows") : note.winShiftS === "waiting" ? qsTr("现在重启资源管理器") : note.winShiftS === "failed" ? qsTr("再试一次") : qsTr("接管")
+            onClicked: back ? card.editor.giveBackWinShiftS() : card.editor.takeWinShiftS()
+        }
+    }
+
     // A shortcut the user records (no default: PixPin and Snipaste have the usual ones), with what went wrong registering it.
     component HotkeyRow: SettingRow {
         id: row
@@ -112,13 +163,11 @@ Column {
             onRecorded: (hotkey) => row.recorded(hotkey)
         }
 
-        bodyShown: row.error.length > 0
-        body: Text {
-            width: parent.width
-            text: row.error
-            color: Theme.danger
-            font.pixelSize: Theme.fontCaption
-            wrapMode: Text.Wrap
+        bodyShown: rowNote.words.length > 0
+        body: HotkeyNote {
+            id: rowNote
+            hotkey: row.hotkey
+            error: row.error
         }
     }
 
@@ -317,7 +366,7 @@ Column {
         group: 0
         content: Component {
             GroupPage {
-                recordingHotkey: hotkeyRecorder.recording || pinCaptureHotkeyRow.recording || copyCaptureHotkeyRow.recording || ocrHotkeyRow.recording || ocrTableHotkeyRow.recording || translateHotkeyRow.recording
+                recordingHotkey: hotkeyRecorder.recording || pinCaptureHotkeyRow.recording || copyCaptureHotkeyRow.recording || ocrHotkeyRow.recording || ocrTableHotkeyRow.recording || translateHotkeyRow.recording || presentHotkeyRow.recording
 
                 SettingsSection {
                     page: 0
@@ -343,13 +392,12 @@ Column {
                             onRecorded: (hotkey) => card.editor.captureHotkey = hotkey
                         }
 
-                        bodyShown: card.editor.captureHotkeyError.length > 0
-                        body: Text {
-                            width: parent.width
-                            text: card.editor.captureHotkeyError
-                            color: Theme.danger
-                            font.pixelSize: Theme.fontCaption
-                            wrapMode: Text.Wrap
+                        bodyShown: captureNote.words.length > 0
+                        body: HotkeyNote {
+                            id: captureNote
+                            first: true
+                            hotkey: card.editor.captureHotkey
+                            error: card.editor.captureHotkeyError
                         }
                     }
 
@@ -500,6 +548,24 @@ Column {
                     }
                 }
 
+                SettingsSection { // the presenter (#189): nothing of the pins', among whose shortcuts nobody looked for it
+                    page: 0
+                    tab: 0
+                    width: parent.width
+                    title: qsTr("演示 / 白板")
+                    glyph: String.fromCharCode(0xE70F) // Edit
+
+                    HotkeyRow {
+                        id: presentHotkeyRow
+                        objectName: "capturePresentHotkey"
+                        title: qsTr("快捷键")
+                        description: qsTr("在屏幕上直接画、用激光笔指，W/K 切白板黑板，Esc 让鼠标去操作下面的程序；画的时候再按一次结束。录屏或共享时请选显示器采集或共享整个屏幕")
+                        hotkey: card.editor.capturePresentHotkey
+                        error: card.editor.capturePresentHotkeyError
+                        onRecorded: (hotkey) => card.editor.capturePresentHotkey = hotkey
+                    }
+                }
+
             }
         }
     }
@@ -545,6 +611,11 @@ Column {
                         capture: true
                         title: qsTranslate("ws::capture::CaptureKeys", "挂到晾衣绳")
                     }
+                    KeyRow { // #802: into the 拼图 window, with others into one picture
+                        keyId: "Collage"
+                        capture: true
+                        title: qsTranslate("ws::capture::CaptureKeys", "加入拼图")
+                    }
                     KeyRow { // GitHub #758: toggle captured mouse cursor per capture
                         keyId: "Cursor"
                         capture: true
@@ -566,6 +637,7 @@ Column {
                             { id: "PinCopy", name: QT_TRANSLATE_NOOP("ws::capture::CaptureKeys", "复制") },
                             { id: "PinSave", name: QT_TRANSLATE_NOOP("ws::capture::CaptureKeys", "保存") },
                             { id: "PinHang", name: QT_TRANSLATE_NOOP("ws::capture::CaptureKeys", "挂到晾衣绳") },
+                            { id: "PinCollage", name: QT_TRANSLATE_NOOP("ws::capture::CaptureKeys", "加入拼图") },
                             { id: "PinEdit", name: QT_TRANSLATE_NOOP("ws::capture::CaptureKeys", "编辑") },
                             { id: "PinOcr", name: QT_TRANSLATE_NOOP("ws::capture::CaptureKeys", "识别文字") },
                             { id: "PinOcrCopy", name: QT_TRANSLATE_NOOP("ws::capture::CaptureKeys", "复制全部文字") },
@@ -686,6 +758,19 @@ Column {
                             onActivated: (index) => card.editor.captureHoverAnimation = values[index]
                         }
                     }
+                    SettingRow { // GitHub #823
+                        title: qsTr("选区边框粗细")
+                        description: qsTr("框选时选区外面那圈线的粗细，长截图和录屏也一样。屏幕大、分辨率高，觉得边框不好找时选粗一点。只在屏幕上，不会出现在图片里。")
+                        keywords: qsTr("边框;线条;粗细;太细;看不清;加粗;选框;border;thickness;frame").split(";")
+
+                        ScopeTabs {
+                            objectName: "captureLineWeightTabs"
+                            readonly property var values: ["thin", "medium", "thick"]
+                            labels: [qsTr("细"), qsTr("中"), qsTr("粗")]
+                            current: Math.max(0, values.indexOf(card.editor.captureLineWeight))
+                            onActivated: (index) => card.editor.captureLineWeight = values[index]
+                        }
+                    }
                     ToggleRow {
                         key: "captureGridLines"
                         title: qsTr("选区显示三分线")
@@ -766,6 +851,27 @@ Column {
                             }
                         }
                     }
+                    SettingRow {
+                        id: saveFormatRow
+
+                        readonly property var formats: [["png", "PNG", qsTr("和屏幕上一模一样，文件也最大。")],
+                            ["jpg", "JPG", qsTr("什么软件都能打开；文字边缘会稍有损失，透明的地方变成白色。")],
+                            ["webp", "WebP", qsTr("文件最小：窗口和文字一点不变，照片和视频画面看着一样；个别旧软件打不开。")]]
+                        readonly property int current: Math.max(0, formats.findIndex((f) => f[0] === card.editor.captureSaveFormat))
+
+                        objectName: "captureSaveFormatRow"
+                        title: qsTr("截图保存格式")
+                        description: formats[current][2] + (current === 0 ? "" : qsTr("长截图太长、这种格式存不下时，自动存成 PNG。"))
+                            + qsTr("“另存为”也默认用它。")
+                        keywords: ["PNG", "JPG", "JPEG", "WebP", qsTr("图片格式"), qsTr("压缩"), qsTr("文件大小")]
+
+                        ScopeTabs {
+                            objectName: "captureSaveFormatTabs"
+                            labels: saveFormatRow.formats.map((f) => f[1])
+                            current: saveFormatRow.current
+                            onActivated: (index) => card.editor.captureSaveFormat = saveFormatRow.formats[index][0]
+                        }
+                    }
                     SettingRow { // GitHub #778: custom screenshot filename template with live preview and token chips
                         id: saveNameRow
                         objectName: "captureSaveNameRow"
@@ -803,7 +909,7 @@ Column {
                             Text {
                                 objectName: "captureSaveNamePreview"
                                 width: parent ? parent.width : 0
-                                text: qsTr("预览：%1").arg(card.editor.previewSaveName(saveNameInput.text))
+                                text: qsTr("预览：%1").arg(card.editor.previewSaveName(saveNameInput.text, card.editor.captureSaveFormat))
                                 color: Theme.subtext
                                 font.pixelSize: Theme.fontCaption
                                 elide: Text.ElideMiddle
@@ -895,7 +1001,7 @@ Column {
                     ToggleRow {
                         key: "captureHdrFile"
                         title: qsTr("HDR 屏幕上同时保存 HDR 图片")
-                        description: qsTr("在开着 HDR 的屏幕上保存截图时，PNG 旁边再存一份同名的 .jxr，亮的地方保持原来的亮度，可用 Windows 自带的“照片”查看。复制和贴图不变。")
+                        description: qsTr("在开着 HDR 的屏幕上保存截图时，图片旁边再存一份同名的 .jxr，亮的地方保持原来的亮度，可用 Windows 自带的“照片”查看。复制和贴图不变。")
                     }
                 }
 
@@ -943,8 +1049,8 @@ Column {
                         sub: true
                         shown: card.editor.captureLine
                         key: "captureLineEdge"
-                        title: qsTr("鼠标停在屏幕顶边中间时放下")
-                        description: qsTr("鼠标在屏幕顶边中间三分之一处停一下，晾衣绳就滑下来，移开后自动收起。只是路过、按着鼠标键或有程序全屏时不会放下")
+                        title: qsTr("鼠标停在屏幕顶边时放下")
+                        description: qsTr("停在顶边中间，晾衣绳直接滑下来；停在两边或角上，先出现一个小衣架，往下移到它上面才放下，不会误触。移开后自动收起。只是路过、按着鼠标键或有程序全屏时不会放下")
                         unlocks: [lineKeyRow]
                     }
                     SettingRow {
@@ -952,7 +1058,7 @@ Column {
                         sub: true
                         shown: card.editor.captureLine && card.editor.captureLineEdge
                         title: qsTr("同时要按住的键")
-                        description: qsTr("选 Ctrl 或 Shift 后，要按住它、鼠标又停在顶边中间才放下，平时鼠标碰到顶边不会放下。放下后可以松开键")
+                        description: qsTr("选 Ctrl 或 Shift 后，要按住它、鼠标又停在顶边才放下，停在哪一段都行；平时鼠标碰到顶边不会放下。放下后可以松开键")
                         keywords: qsTr("按住;按键;误触;不想显示;Ctrl;Shift;hold;key").split(";")
 
                         ScopeTabs {
@@ -1027,7 +1133,7 @@ Column {
 
                     SettingRow { // the delayed capture's seconds
                         title: qsTr("延时截图")
-                        description: qsTr("从托盘菜单“截图 › 其他截图方式”选几秒后截图，或截图时按 D，适合截菜单和悬停提示。再次按截图快捷键或点击倒计时可取消。")
+                        description: qsTr("从托盘菜单“截图 › 其他截图方式”选几秒后截图，或截图时按 Ctrl+Shift+D，适合截菜单和悬停提示。再次按截图快捷键或点击倒计时可取消。")
 
                         ScopeTabs {
                             objectName: "captureDelayTabs"
@@ -1069,7 +1175,7 @@ Column {
                     width: parent.width
                     title: qsTr("框选后的鼠标操作")
                     glyph: "" // Mouse
-                    note: qsTr("选好区域后使用以下动作。标注时右键撤回当前笔画，其他鼠标动作暂停；Esc 可取消选区、重新框选。")
+                    note: qsTr("选好区域后，或鼠标框住窗口时，使用以下动作；还没选区时右键退出截图。标注时右键撤回当前笔画，其他鼠标动作暂停；Esc 可取消选区、重新框选。")
                           + "\n" + qsTr("识别出的文字可直接复制、送到 Win顺 搜索，或用网页搜索列表中的第一个网站查询。")
 
                     Repeater {
@@ -1088,7 +1194,7 @@ Column {
                             required property int index
                             readonly property var choices: modelData.withBack ? card.rightChoices : card.mouseChoices
                             readonly property string value: card.mouseValues[index]
-                            readonly property int current: choices.findIndex(c => c.value === value)
+                            readonly property int chosen: choices.findIndex(c => c.value === value)
 
                             title: modelData.title
 
@@ -1096,7 +1202,7 @@ Column {
                                 dpr: card.dpr
                                 id: pick
                                 implicitWidth: card.pickWidth
-                                text: mouseRow.current >= 0 ? mouseRow.choices[mouseRow.current].text : ""
+                                text: mouseRow.chosen >= 0 ? mouseRow.choices[mouseRow.chosen].text : ""
                                 trailingGlyph: String.fromCharCode(0xE70D) // ChevronDown
                                 onClicked: pickMenu.open = !pickMenu.open
                                 onVisibleChanged: if (!visible) pickMenu.open = false
@@ -1106,7 +1212,7 @@ Column {
                                     anchor: pick
                                     entries: mouseRow.choices.map((c, i) => ({
                                         text: c.text,
-                                        glyph: i === mouseRow.current ? String.fromCharCode(0xE73E) : "" // CheckMark
+                                        glyph: i === mouseRow.chosen ? String.fromCharCode(0xE73E) : "" // CheckMark
                                     }))
                                     onActivated: (i) => card.editor[mouseRow.modelData.prop] = mouseRow.choices[i].value
                                 }
@@ -1126,7 +1232,7 @@ Column {
         group: 4
         content: Component {
             GroupPage {
-                recordingHotkey: lastPinHotkeyRow.recording || pinsHotkeyRow.recording || pinGroupHotkeyRow.recording || restoreHotkeyRow.recording || presentHotkeyRow.recording
+                recordingHotkey: lastPinHotkeyRow.recording || pinsHotkeyRow.recording || pinGroupHotkeyRow.recording || restoreHotkeyRow.recording
 
                 SettingsSection {
                     page: 0
@@ -1388,15 +1494,6 @@ Column {
                         error: card.editor.capturePinsRestoreHotkeyError
                         onRecorded: (hotkey) => card.editor.capturePinsRestoreHotkey = hotkey
                     }
-                    HotkeyRow { // the presenter (#189)
-                        id: presentHotkeyRow
-                        objectName: "capturePresentHotkey"
-                        title: qsTr("演示 / 白板的快捷键")
-                        description: qsTr("在屏幕上直接画、用激光笔指，W/K 切白板黑板，Esc 让鼠标去操作下面的程序；画的时候再按一次结束。录屏或共享时请选显示器采集或共享整个屏幕")
-                        hotkey: card.editor.capturePresentHotkey
-                        error: card.editor.capturePresentHotkeyError
-                        onRecorded: (hotkey) => card.editor.capturePresentHotkey = hotkey
-                    }
                 }
 
             }
@@ -1472,7 +1569,7 @@ Column {
                     width: parent.width
                     title: qsTr("工具条上的按钮")
                     glyph: "" // ViewAll
-                    note: qsTr("下面就是截图时的工具条，上面一行靠近选区。按住按钮拖动可以换位置，也能拖到另一行；点一下隐藏或显示，隐藏后快捷键仍可使用。识别文字没有快捷键，隐藏后可在“鼠标”分类设置动作。")
+                    note: qsTr("下面就是截图时的工具条，上面一行靠近选区。按住按钮拖动可以换位置，也能拖到另一行；点一下隐藏或显示，隐藏后快捷键仍可使用。“二维码”只在选区里有二维码时出现。识别文字没有快捷键，隐藏后可在“鼠标”分类设置动作。")
 
                     SettingRow { // #589: looked for here by who turned 选好就复制 on and then found no toolbar
                         objectName: "captureToolbarNeverShown"
@@ -1515,6 +1612,32 @@ Column {
                             hidden: card.hiddenButtons
                             onMoved: (order) => card.editor.captureToolbarOrder = order
                             onToggled: (id, shown) => card.setButtonShown(id, shown)
+                        }
+                    }
+                    SettingRow { // GitHub #790
+                        objectName: "captureToolbarFamiliesRow"
+                        title: qsTr("同类按钮合在一起")
+                        description: qsTr("矩形和椭圆、箭头和直线、画笔和荧光笔，以及识别文字、表格、公式、二维码，各合成一个按钮。鼠标停上去就展开，点哪个用哪个")
+                        tip: qsTr("直接点按钮就用它正显示的那个：画图工具显示上次用的，识别类显示上面排在最前的。快捷键不变")
+
+                        ToggleSwitch {
+                            objectName: "captureToolbarFamiliesSwitch"
+                            dpr: card.dpr
+                            checked: card.editor.captureToolbarFamilies
+                            onToggled: (on) => card.editor.captureToolbarFamilies = on
+                        }
+                    }
+                    SettingRow { // GitHub #796
+                        objectName: "captureToolbarFoldSecondRowRow"
+                        title: qsTr("默认收起第二行")
+                        description: qsTr("截图时先只显示第一行，需要时点第一行末尾的展开按钮再显示第二行")
+                        tip: qsTr("展开后本次截图保持展开，下次截图再自动收起；第二行里的按钮移空或全部隐藏时不显示展开按钮。收起时第二行功能的快捷键照常可用")
+
+                        ToggleSwitch {
+                            objectName: "captureToolbarFoldSecondRowSwitch"
+                            dpr: card.dpr
+                            checked: card.editor.captureToolbarFoldSecondRow
+                            onToggled: (on) => card.editor.captureToolbarFoldSecondRow = on
                         }
                     }
                 }

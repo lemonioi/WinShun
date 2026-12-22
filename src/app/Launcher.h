@@ -175,6 +175,13 @@ class Launcher : public QObject {
     // the ones chosen, matched as 全部 matches apps.
     Q_PROPERTY(AppsView appsView READ appsView WRITE setAppsView NOTIFY appsViewChanged FINAL)
     Q_PROPERTY(QList<int> appCounts READ appCounts NOTIFY appCountsChanged FINAL)
+    // What the grid draws: copies of 应用's rows. They stay while another
+    // scope is on, so its tiles are there to come back to. rowsAreApps: the
+    // rows in `results` are 应用's, so it is the grid that shows them and the
+    // list (Main.qml) has none. Not the scope: after 应用 its tiles stay in
+    // sight until the next scope's rows are in, as any rows do.
+    Q_PROPERTY(ws::ResultModel* appTiles READ appTiles CONSTANT FINAL)
+    Q_PROPERTY(bool rowsAreApps READ rowsAreApps NOTIFY rowsAreAppsChanged FINAL)
     // Files and folders, and content matches: best match first, or by when
     // last written (the footer's switch, Ctrl+S). 全部 keeps its apps,
     // places and web shortcuts first.
@@ -182,6 +189,8 @@ class Launcher : public QObject {
     // With nothing typed: what was opened last, or the files written last
     // (the footer's switch there, Ctrl+S).
     Q_PROPERTY(StartList startList READ startList WRITE setStartList NOTIFY startListChanged FINAL)
+    // The files written last are those of chosen folders alone (Settings::newestFolders).
+    Q_PROPERTY(bool newestInFolders READ newestInFolders NOTIFY newestFoldersChanged FINAL)
     // Rows say when each file or folder was last written.
     Q_PROPERTY(bool showModified READ showModified NOTIFY resultOptionsChanged FINAL)
     Q_PROPERTY(bool showFileSize READ showFileSize NOTIFY resultOptionsChanged FINAL)
@@ -312,6 +321,9 @@ class Launcher : public QObject {
     Q_PROPERTY(bool pinned READ pinned WRITE setPinned NOTIFY pinnedChanged FINAL)
     // Fading out (App::hideLauncher): tooltips and menus dismiss at once.
     Q_PROPERTY(bool closing READ closing NOTIFY closingChanged FINAL)
+    // First-open floating prompt above the search box inviting the user to switch
+    // to the full warm Christmas / Spring Festival UI theme for this season.
+    Q_PROPERTY(bool seasonalPromptPending READ seasonalPromptPending NOTIFY seasonalPromptChanged FINAL)
     // Regex mode (Ctrl+R, as Everything's): every word typed is a regular
     // expression on names (parseQuery's regexTerms), in 全部 and 文件; 内容
     // is as ever. Kept in the settings (regexModeChanged).
@@ -722,6 +734,7 @@ public:
     void setResultOptions(KindOrder kindOrder, bool showModified, bool showFileSize, bool thumbnails, const QString& numberKeys);
     // 优先显示的文件类型 (Settings::preferredTypes): searched again in the new order when shown.
     void setPreferredTypes(const QStringList& types);
+    void setPreferredFolders(const QStringList& folders); // 优先显示的文件夹 (Settings::preferredFolders), as the types
     // Files with these extensions, or so named (wildcards), are left out of
     // every list and search.
     void setExcludedFiles(const QStringList& types, const QStringList& names);
@@ -732,6 +745,8 @@ public:
     void setSort(Sort sort);
     StartList startList() const { return m_startList; }
     void setStartList(StartList list);
+    bool newestInFolders() const { return !m_newestFolders.isEmpty(); }
+    void setNewestFolders(const QStringList& folders);
     void setStartOptions(int recentItems, bool favorites);
     // Ctrl+S: with nothing typed, the other start list; else the next order
     // (best match, newest, oldest).
@@ -846,6 +861,8 @@ public:
     void setAppsView(AppsView view);
     Q_INVOKABLE void cycleAppsView(int delta); // Ctrl+Tab in 程序
     QList<int> appCounts() const { return m_appCounts; }
+    ResultModel* appTiles() { return &m_appTiles; }
+    bool rowsAreApps() const { return m_rowsAreApps; }
     bool canClearHistory() const;
     Q_INVOKABLE void clearHistory();
     void markHistoryDirty(); // History was updated outside Launcher (e.g., DialogBar)
@@ -895,7 +912,7 @@ public:
     quint64 serverChecksStarted() const { return m_serverChecksStarted; }
     void setFileCopier(std::function<void(const QStringList& files)> copier) { m_fileCopier = std::move(copier); }
     void setFileCutter(std::function<void(const QStringList& files)> cutter) { m_fileCutter = std::move(cutter); }
-    void setTextCopier(std::function<void(const QString& text)> copier) { m_textCopier = std::move(copier); }
+    void setTextCopier(std::function<void(const QString& text, bool secret)> copier) { m_textCopier = std::move(copier); }
     void setFileRecycler(std::function<void(const QStringList& files, std::function<void(bool)> done)> recycler)
     {
         m_fileRecycler = std::move(recycler);
@@ -1115,6 +1132,10 @@ public:
     // Ctrl+A while interacting with or hovering a text/Markdown preview (GitHub #755).
     Q_INVOKABLE bool previewTakesSelectAll() const;
     Q_INVOKABLE bool selectAllPreviewText();
+    // Ctrl+PageUp/PageDown/Home/End and picture Ctrl++/Ctrl+-/Ctrl+0 in an open preview (#795).
+    Q_INVOKABLE bool scrollPreview(int action);
+    Q_INVOKABLE bool previewTakesZoom() const;
+    Q_INVOKABLE bool zoomPreview(int action);
     Q_INVOKABLE void clearPreviewTextInteracted();
     Q_INVOKABLE bool closePreview();
     bool panelPreviewOpen() const { return m_panelPreviewOpen; }
@@ -1161,6 +1182,10 @@ public:
     Q_INVOKABLE void togglePin() { setPinned(!m_pinned); } // Ctrl+T
     bool closing() const { return m_closing; }
     void setClosing(bool on);
+    bool seasonalPromptPending() const { return m_seasonalPromptPending; }
+    void setSeasonalPromptPending(bool on);
+    Q_INVOKABLE void acceptSeasonalFullTheme();
+    Q_INVOKABLE void dismissSeasonalPrompt();
     bool regexMode() const { return m_regexMode; }
     void setRegexMode(bool on);
     Q_INVOKABLE void toggleRegexMode(); // Ctrl+R: says so in the footer
@@ -1252,6 +1277,7 @@ signals:
     void contentIndexRequested(bool on);
     void frequentAppsChanged();
     void appsViewChanged();
+    void rowsAreAppsChanged();
     void appCountsChanged();
     void webSettingsRequested(); // the settings window, on its 网页搜索 page
     void fileTypeSettingsRequested(); // ... on its 结果列表 page, at the file types
@@ -1289,6 +1315,7 @@ signals:
     void keyHintsChanged();
     void sortChanged();
     void startListChanged();
+    void newestFoldersChanged();
     void homeAppsChanged();
     void homeAppsHiddenChanged();
     void homeAppsSettingsRequested(); // the settings' row for the row of apps
@@ -1325,6 +1352,9 @@ signals:
     void expandOnAgainRequested(); // the footer's 启用: the shortcut pressed again expands (the app saves it)
     void pinnedChanged();
     void closingChanged();
+    void seasonalPromptChanged();
+    void seasonalFullThemeAccepted();
+    void seasonalPromptDismissed();
     void settingsRequested();
     void shortcutSettingsRequested(); // the settings' overview of all shortcuts
     void updateVersionChanged();
@@ -1513,7 +1543,7 @@ private:
     // pastes them there (copied, or moved when they were cut; its own
     // progress, questions and Ctrl+Z). From the event loop.
     void pasteInto(const SearchResult& folder);
-    void copyText(const QString& text); // m_textCopier, else shell::copyText
+    void copyText(const QString& text, bool secret = false); // m_textCopier, else shell::copyText
     void recycleFiles(const QStringList& files, std::function<void(bool)> done); // m_fileRecycler, else shell::recycle
     navigation::TabAction tabAction(int row) const;
     void browseFolder(const SearchResult& folder);
@@ -1714,8 +1744,10 @@ private:
     SortOrder m_shownOrder;
     Sort m_shownSort = BestMatch;
     StartList m_shownStartList = RecentlyOpened;
+    QStringList m_shownNewestFolders;
     KindOrder m_shownKindOrder = KindOrder::FilesFirst;
     QStringList m_shownPreferredTypes;
+    QStringList m_shownPreferredFolders;
     QStringList m_shownExtensions; // of the kind of file chosen (fileExtensions())
     QStringList m_shownTypeFolders;
     // The command whose list the rows are ("<plugin>/<command>"; empty: the
@@ -1743,7 +1775,7 @@ private:
     quint64 m_serverChecksStarted = 0;
     std::function<void(const QStringList& files)> m_fileCopier; // setFileCopier
     std::function<void(const QStringList& files)> m_fileCutter; // setFileCutter
-    std::function<void(const QString& text)> m_textCopier; // setTextCopier
+    std::function<void(const QString& text, bool secret)> m_textCopier; // setTextCopier
     std::function<void(const QStringList& files, std::function<void(bool)> done)> m_fileRecycler; // setFileRecycler
     qint64 m_totalMatches = 0;
     qint64 m_elapsedUs = 0;
@@ -1926,6 +1958,7 @@ private:
     PanelColumns m_columns;
     bool m_pinned = false;
     bool m_closing = false;
+    bool m_seasonalPromptPending = false;
     int m_dateChoice = 0;
     QString m_dateFrom;
     QString m_dateTo;
@@ -1953,10 +1986,12 @@ private:
     std::optional<bool> m_adminNote; // perform() to remember(): how the row is being run, to keep with it
     KindOrder m_kindOrder = KindOrder::FilesFirst;
     QStringList m_preferredTypes; // files of these types first among those that match about as well
+    QStringList m_preferredFolders; // what lies in these, the same
     QStringList m_excludedTypes; // files of these types never listed (Settings::excludedTypes)
     QStringList m_excludedFileNames; // ... nor so named (Settings::excludedFileNames)
     Sort m_sort = BestMatch;
     StartList m_startList = RecentlyOpened;
+    QStringList m_newestFolders; // RecentlyModified: from these alone
     int m_recentItems = 5;
     bool m_favoritesOnStart = true;
     bool m_showModified = true;
@@ -2056,6 +2091,11 @@ private:
     void runningTicked();
     bool m_appsLeft = false; // 程序 was left because its tab went for a while (the panel, a dialog's bar)
     void showApps(); // search() in 程序
+    ResultModel m_appTiles; // appTiles
+    bool m_rowsAreApps = false;
+    bool m_replacingRows = false; // in showRows, which sees to both itself
+    void setRowsAreApps(bool apps);
+    void followRows(); // m_results changed where it is
     void appsTabMoved();
     void refreshWindowsUsesAsync();
     std::vector<AppUse> m_windowsUses; // Windows' record of what was started, read off the GUI thread at most every minute
@@ -2112,7 +2152,7 @@ private:
     int m_tabBeforePreview = 1; // the details' tab Alt+P left for 预览 (匹配 at first): Alt+P again goes back
     void setPreviewWanted(bool on);
     bool m_switchPageTold = false; // "要打开设置页：Ctrl+Enter", said once for good (state.ini)
-    // A file opened, unpinned, and with which words: back soon with the same,
+    // A file or its folder opened, unpinned, and with which words: back soon with the same,
     // the footer says what pinning is for (tellPinHint), kPinHints times at
     // most (state.ini).
     static constexpr int kPinHints = 2;
@@ -2121,6 +2161,7 @@ private:
     QString m_openedWords; // the words searched for as the rows tagged 已打开 were opened (markOpened)
     int m_pinHintsTold = kPinHints;
     void setPinHintsTold(int told);
+    void leftToLook(); // starts that minute
     void tellPinHint();
     // The box expanded with Ctrl+E or its button, though the shortcut that
     // opened it could do that (and does not yet): the footer says so with a

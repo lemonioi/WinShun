@@ -46,7 +46,7 @@ Window {
 
     readonly property bool folderMode: !panel && launcher.folderSearch
     // 应用 (GitHub #296): the rows are a grid of app icons (AppsGrid), there with nothing typed too.
-    readonly property bool appsMode: !panel && launcher.scope === Launcher.Apps
+    readonly property bool appsMode: !panel && launcher.rowsAreApps
     readonly property bool pureEmpty: launcher.pureSearch && !panel && !folderMode && !launcher.inTaskbarBox && !appsMode
                                       && launcher.query.trim().length === 0 && searchBar.composition.length === 0
     readonly property int rowHeight: folderMode ? 40 : Theme.rowHeight
@@ -533,7 +533,7 @@ Window {
         property: "height"
         // In a file list's corner the placement moves and sizes the window
         // in one step first (Placement.fitHeight, GitHub #234).
-        value: window.placement.fitHeight(layout.implicitHeight)
+        value: window.placement.fitHeight(layout.implicitHeight, typeStrip.moves)
         // Once the panel's minimumHeight has gone too: both follow `panel` in
         // no set order, and set while it still held, a box shorter than the
         // panel stayed 360 tall, empty under its footer.
@@ -1149,10 +1149,27 @@ Window {
         }
         const zoom = searchBar.composition.length === 0 ? SearchKeys.uiZoomAction(event.key, event.modifiers) : SearchKeys.zoomNone
         if (zoom !== SearchKeys.zoomNone) {
-            if (!event.isAutoRepeat)
+            if (window.launcher.previewTakesZoom()) {
+                if (!event.isAutoRepeat || zoom !== SearchKeys.zoomReset)
+                    window.launcher.zoomPreview(zoom === SearchKeys.zoomReset ? FilePreview.ZoomReset
+                                                : zoom === SearchKeys.zoomIn ? FilePreview.ZoomIn : FilePreview.ZoomOut)
+            } else if (!event.isAutoRepeat) {
                 window.launcher.adjustUiSize(zoom === SearchKeys.zoomReset ? 0 : zoom)
+            }
             event.accepted = true
             return
+        }
+        // Ctrl+PageUp/PageDown/Home/End scroll or page an open preview without moving the result list (#795).
+        if (ctrl && !shift && (event.modifiers & Qt.AltModifier) === 0 && searchBar.composition.length === 0
+                && (event.key === Qt.Key_PageDown || event.key === Qt.Key_PageUp
+                    || event.key === Qt.Key_Home || event.key === Qt.Key_End)) {
+            const action = event.key === Qt.Key_PageDown ? FilePreview.PageDown
+                         : event.key === Qt.Key_PageUp ? FilePreview.PageUp
+                         : event.key === Qt.Key_Home ? FilePreview.Top : FilePreview.Bottom
+            if (window.launcher.scrollPreview(action)) {
+                event.accepted = true
+                return
+            }
         }
         const key = SearchKeys.navigationKey(event.key, event.modifiers, searchBar.composition.length > 0)
         // Ctrl+T: pinned, or not (the pin at the box's corner; Lertaro's key,
@@ -1868,6 +1885,7 @@ Window {
         // window's base (Theme.layer), the rows on the base itself.
         Item {
             id: chrome
+            z: 2
             width: parent.width
             height: boxBar.height + typeStrip.height
 
@@ -1881,6 +1899,7 @@ Window {
 
             SearchBar {
                 id: boxBar
+                z: 1
                 minimal: window.pureEmpty
                 keysOnly: numberHints.jumping || numberHints.picking
                 width: parent.width
@@ -1902,10 +1921,11 @@ Window {
                 y: boxBar.height
                 width: parent.width
                 launcher: window.launcher
+                placement: window.placement
                 frame: window.frame
                 dpr: window.dpr
                 shown: (window.launcher.mergeFileScope || window.launcher.scope === Launcher.Files || window.launcher.scope === Launcher.Folders
-                        || window.launcher.scope === Launcher.Content || window.appsMode)
+                        || window.launcher.scope === Launcher.Content || window.launcher.scope === Launcher.Apps)
                        && !window.pureEmpty && !window.clipboardBelow && !window.folderMode && window.launcher.pluginKeyword.length === 0
                        && !window.launcher.runTyped
             }
@@ -2246,7 +2266,9 @@ Window {
                     height: Theme.labelRowHeight
                     verticalAlignment: Text.AlignVCenter
                     visible: view.count > window.tileRows
-                    text: window.launcher.startList === Launcher.NoStartList ? qsTr("收藏")
+                    text: window.launcher.startList === Launcher.RecentlyModified && window.launcher.newestInFolders
+                          ? window.launcher.hasFavorites && !favoriteTiles.shown ? qsTr("收藏和选定文件夹里最近修改的") : qsTr("选定文件夹里最近修改的")
+                          : window.launcher.startList === Launcher.NoStartList ? qsTr("收藏")
                           : window.launcher.hasFavorites && !favoriteTiles.shown
                           ? (window.launcher.startList === Launcher.RecentlyModified ? qsTr("收藏和最近修改") : qsTr("收藏和最近"))
                           : (window.launcher.startList === Launcher.RecentlyModified ? qsTr("最近修改") : qsTr("最近"))
@@ -2272,9 +2294,12 @@ Window {
             AppsGrid { // 应用: the rows as tiles
                 id: appsGrid
                 objectName: "appsGrid"
-                anchors.fill: parent
+                anchors.left: parent.left
+                anchors.right: parent.right
+                // As high as it was while another scope is on: cut down with the rows' area, it would let its tiles go.
+                Binding on height { when: window.appsMode; value: listArea.height; restoreMode: Binding.RestoreNone }
                 visible: window.appsMode
-                model: window.appsMode ? window.launcher.results : null
+                model: window.launcher.appTiles
                 launcher: window.launcher
                 nameTip: nameTip
                 dpr: window.dpr
@@ -2327,7 +2352,7 @@ Window {
                 clip: true
                 opacity: window.dimRows ? 0.45 : 1
                 Behavior on opacity { enabled: SystemTheme.animations && window.visible; NumberAnimation { duration: 150 } }
-                model: window.launcher.results
+                model: window.launcher.rowsAreApps ? null : window.launcher.results // 应用's are for appsGrid
                 boundsBehavior: Flickable.StopAtBounds
                 // The current row's highlight, one for the whole list: it jumps,
                 // or slides as the style says (Theme.rowSlide).
@@ -2902,6 +2927,23 @@ Window {
 
     onPureEmptyChanged: if (!pureEmpty) uiSizeToast.dismiss()
 
+    SeasonalOrnament {
+        id: seasonalOrnament
+        parent: window.contentItem
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.rightMargin: 4
+        z: 50
+        maxHeight: window.height < 64 ? 52 : 68
+        dpr: window.dpr
+    }
+
+    SeasonalPrompt {
+        id: seasonalPrompt
+        launcher: window.launcher
+        anchorWindow: window
+    }
+
     UiSizeToast {
         id: uiSizeToast
         objectName: "launcherUiSizeToast"
@@ -2917,6 +2959,7 @@ Window {
         id: windowEdge
         objectName: "windowEdge"
         fill: Theme.background
+        contentHeight: window.panel ? 0 : layout.implicitHeight
         nativeEdge: window.panel ? SystemTheme.nativeWindowBorder : SystemTheme.searchNativeBorder // 搜索框阴影 (GitHub #412): the box's
     }
 }

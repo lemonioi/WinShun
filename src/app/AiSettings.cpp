@@ -639,6 +639,14 @@ std::vector<Entry> buildCatalog()
             {u"brand"_s, u"Win顺's brand colours"_s, QT_TRANSLATE_NOOP("AiSettings", "品牌色彩")},
             {u"tactile"_s, u"raised keys, light depth"_s, QT_TRANSLATE_NOOP("AiSettings", "轻拟物质感")},
             {u"liquid"_s, u"liquid glass, Acrylic backdrop, clear highlights"_s, QT_TRANSLATE_NOOP("AiSettings", "液态玻璃")}}));
+    add(choice({"Appearance/SeasonalTheme", QT_TRANSLATE_NOOP("AiSettings", "节日装饰"), "appearance", -1,
+                   "Subtle Christmas and Spring Festival search-bar mascot and festive logo overlays; auto enables them during holiday windows only."},
+        &Settings::seasonalTheme,
+        {{u"auto"_s, u"automatic during Christmas and Spring Festival"_s, QT_TRANSLATE_NOOP("AiSettings", "自动")},
+            {u"off"_s, u"never show seasonal decorations"_s, QT_TRANSLATE_NOOP("AiSettings", "关闭")}}));
+    add(boolean({"Appearance/SeasonalFullTheme", QT_TRANSLATE_NOOP("AiSettings", "完整节日主题"), "appearance", -1,
+                    "Switch the full window palette to the warm Christmas or Spring Festival theme during active holiday windows, restoring the normal style afterward."},
+        &Settings::seasonalFullTheme));
     add(integer({"Appearance/GlassTransparency", QT_TRANSLATE_NOOP("AiSettings", "透明程度"), "appearance", -1,
                     "Liquid glass transparency of the whole window, search row and status bar included. 50 is the theme default; higher reveals more background. Requires transparency on."},
         &Settings::glassTransparency, 0, 100));
@@ -757,6 +765,9 @@ std::vector<Entry> buildCatalog()
     add(list({"Results/PreferredTypes", QT_TRANSLATE_NOOP("AiSettings", "优先显示的文件类型"), "results", 0,
                  "File extensions (without dot, like exe) listed before others that match about as well; the first among those named just what was typed."},
         &Settings::preferredTypes, ListKind::Extensions));
+    add(list({"Results/PreferredFolders", QT_TRANSLATE_NOOP("AiSettings", "优先显示的文件夹"), "results", 0,
+                 "Folders (full paths like D:\\Work, subfolders included) whose files and folders are listed before those found elsewhere, when ordered best match first. Only a name that is exactly what was typed goes before them."},
+        &Settings::preferredFolders, ListKind::Folders));
     add(choice({"Results/StartList", QT_TRANSLATE_NOOP("AiSettings", "不输入时显示"), "results", 1,
                    "What the search box lists while nothing is typed."},
         &Settings::startList,
@@ -764,6 +775,9 @@ std::vector<Entry> buildCatalog()
             {u"modified"_s, u"the files written last"_s, QT_TRANSLATE_NOOP("AiSettings", "最近修改")},
             {u"none"_s, u"no recent items (favorites follow their own setting)"_s,
                 QT_TRANSLATE_NOOP("AiSettings", "不显示最近项目")}}));
+    add(list({"Results/NewestFolders", QT_TRANSLATE_NOOP("AiSettings", "最近修改只看这些文件夹"), "results", 1,
+                 "With StartList modified: folders (full paths like D:\\Work, subfolders included) whose files alone are listed. Empty: files from anywhere."},
+        &Settings::newestFolders, ListKind::Folders));
     add(integer({"Results/RecentItems", QT_TRANSLATE_NOOP("AiSettings", "最近打开的数量"), "results", 1,
                     "How many recently opened items are listed before typing."},
         &Settings::recentItems, 1, 200));
@@ -929,14 +943,17 @@ std::vector<Entry> buildCatalog()
     add(boolean({"Launcher/ReopenWhereLeft", QT_TRANSLATE_NOOP("AiSettings", "回到上次的位置"), "results", 2,
                     "When the search box opens again with the same words, the row it was left on is selected and the list is as far down as it was, instead of starting on the first row."},
         &Settings::reopenWhereLeft));
-    add(boolean({"Launcher/KeepPinned", QT_TRANSLATE_NOOP("AiSettings", "一直钉住搜索框"), "results", 2,
+    add(boolean({"Launcher/KeepPinned", QT_TRANSLATE_NOOP("AiSettings", "钉住搜索框"), "results", 2,
                     "The search box is pinned from the start, as after Ctrl+T: it stays up when a result is opened or another window is clicked, and closes on Esc. Ctrl+T still unpins it until WinShun starts again."},
         &Settings::keepPinned));
+    add(boolean({"Launcher/PinnedCloses", QT_TRANSLATE_NOOP("AiSettings", "打开后收起"), "results", 2,
+                    "Only with Launcher/KeepPinned on: another window clicked still leaves the search box where it is, but it closes once something is opened from it. In the settings window this is the third choice of 钉住搜索框, 打开后收起."},
+        &Settings::pinnedCloses));
     add(boolean({"Launcher/PinnedOnTop", QT_TRANSLATE_NOOP("AiSettings", "钉住时在最前"), "results", 2,
                     "Pinned (Ctrl+T), the search box stays over every other window, except what is opened from it (a file, a program), which comes up in front. Off: another window clicked covers it like any window, and the shortcut brings it back to the front."},
         &Settings::pinnedOnTop));
     add(boolean({"Launcher/EnglishOnOpen", QT_TRANSLATE_NOOP("AiSettings", "打开时切换为英文输入"), "results", 2,
-                    "Each time the search box opens, a Chinese input method there goes into its English mode, so letters and pinyin initials go straight into the search. Switching back in the box is kept for that opening; on closing it is put back as it was."},
+                    "Each time the search box opens, a Chinese input method there goes into its English mode, so letters and pinyin initials go straight into the search. Switching back in the box is kept for that opening; on closing it is put back as it was. A few input methods ignore the switch; pinyin typed in Chinese mode is searched while it is still being composed, so it is not needed for that."},
         &Settings::englishOnOpen));
     add(integer({"Launcher/ClipboardFill", QT_TRANSLATE_NOOP("AiSettings", "打开时填入刚复制的文字"), "results", 2,
                     "Seconds: one line of text copied in another program at most that long before the search box is opened "
@@ -1046,6 +1063,9 @@ std::vector<Entry> buildCatalog()
     add(recording({"Clipboard/Images", QT_TRANSLATE_NOOP("AiSettings", "记录图片"), "clipboard", 0,
                     "The clipboard history keeps copied pictures too (independent of Win顺 screenshots when the screenshot plugin is on). Turning it on starts recording them, so that asks the user."},
         &Settings::clipboardImages));
+    add(recording({"Clipboard/PrivateWindows", QT_TRANSLATE_NOOP("AiSettings", "记录浏览器无痕窗口里的复制"), "clipboard", 0,
+                    "The clipboard history keeps what is copied in a browser's private window too (InPrivate, incognito; not Firefox's, whose private copies cannot be told from passwords). Passwords copied from the browser's password manager or a password program stay out. Turning it on starts recording them, so that asks the user."},
+        &Settings::clipboardPrivateWindows));
     add(boolean({"Clipboard/CopySound", QT_TRANSLATE_NOOP("AiSettings", "复制提示音"), "clipboard", 0,
                     "A soft sound as something is copied and taken into the clipboard history, so the user hears that the copy worked. Windows' system sounds volume sets how loud."},
         &Settings::clipboardCopySound));
@@ -1090,10 +1110,11 @@ std::vector<Entry> buildCatalog()
     add(boolean({"Clipboard/PreviewRestore", QT_TRANSLATE_NOOP("AiSettings", "剪贴板再次打开时恢复预览"), "clipboard", 0,
                     "A side preview left open when the clipboard window closes opens again with it next time; off: it closes with the window."},
         &Settings::clipboardPreviewRestore));
-    add(boolean({"Clipboard/LinkTitles", QT_TRANSLATE_NOOP("AiSettings", "预览链接时读取网页标题"), "clipboard", 0,
+    add(boolean({"Clipboard/LinkTitles", QT_TRANSLATE_NOOP("AiSettings", "链接显示网页标题"), "clipboard", 0,
                     "Looking at a copied link's preview in the clipboard history asks that address for its page and shows the page's "
-                    "title and description; the link's row then lists the title. Nothing is asked for when a link is copied. "
-                    "Off: no page is asked for; titles already known stay."},
+                    "title and description; the link's row then lists the title and the address. Nothing is asked for when a link is copied. "
+                    "Off: no page is asked for, and links are listed, previewed and searched by their address alone, also those whose "
+                    "title is known already or came with the copy (Edge)."},
         &Settings::clipboardLinkTitles));
     add(boolean({"Clipboard/MaskSecrets", QT_TRANSLATE_NOOP("AiSettings", "自动遮住密钥和令牌"), "clipboard", 0,
                     "A text copied that holds an API key or a token (sk-…, ghp_…, AKIA…, a JWT, a private key, NAME_KEY=value) is "

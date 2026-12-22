@@ -772,6 +772,16 @@ void App::setUpAppTools()
         [](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
             selection::run(arguments, std::move(done));
         }});
+    // ... and written over (selection:write, 0.99.18; the tools plugin's sums).
+    tools.push_back({u"replace_selection"_s, plugin::Permission::SelectionWrite,
+        [](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+            const QString text = arguments.value(u"text"_s).toString();
+            if (text.isEmpty() || text.size() > 2 * selection::kMostCharacters) {
+                done(toolError(u"text must be 1 to 8000 characters"_s));
+                return;
+            }
+            selection::replace(text, arguments.value(u"was"_s).toString(), std::move(done));
+        }});
     // A command set on a mouse gesture (processes; the gestures plugin 2.8):
     // `line` as the Run box runs it, with the user's normal rights, or as
     // administrator (`admin`, UAC asks); `hidden` with no window; `query`, the
@@ -856,6 +866,29 @@ void App::setUpAppTools()
                 return;
             }
             done({model->state()});
+        }});
+    // Win+Shift+S for the screenshot (GitHub #820): `action` status, take or
+    // give_back; the answer is who has it then (winShiftSState), asked again while "busy".
+    tools.push_back({u"win_shift_s"_s, plugin::Permission::Ui,
+        [this](const QString& pluginId, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+            if (pluginId != kScreenshotPlugin) {
+                done(toolError(u"win_shift_s is only for winshun.capture"_s));
+                return;
+            }
+            const QString action = arguments.value(u"action"_s).toString(u"status"_s);
+            QString state;
+            if (action == u"take") {
+                state = takeWinShiftS();
+            } else if (action == u"give_back") {
+                giveBackWinShiftS();
+                state = winShiftSState();
+            } else if (action == u"status") {
+                state = winShiftSState();
+            } else {
+                done(toolError(u"action must be status, take or give_back"_s));
+                return;
+            }
+            done({QJsonObject {{u"state"_s, state}}});
         }});
     tools.push_back({u"show_ocr_setup"_s, plugin::Permission::Ui,
         [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
@@ -1048,6 +1081,7 @@ void App::createPluginHost()
         m_pluginUpdates = std::make_unique<PluginUpdates>(m_pluginHost.get(), updateOptions);
         m_pluginUpdates->setBusy([this] { return m_pluginRecoveryBusy || (m_updater && !m_updater->installStage().isEmpty()); });
         m_pluginUpdates->setPolicy(m_settings.pluginDeveloperMode, m_settings.plugins);
+        m_pluginUpdates->setChecks(m_settings.autoUpdate);
         m_pluginUpdates->setAutomatic(m_settings.pluginAutoUpdate);
         // A newer version that asks for permissions the user has not agreed to,
         // of a plugin that is on: told once per version, not over the settings

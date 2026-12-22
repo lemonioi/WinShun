@@ -45,6 +45,8 @@ endfunction()
 winshun_test(tst_windowsearch SOURCES app/platform/WindowSearch.cpp INCLUDES app LIBRARIES wscore user32 dwmapi)
 
 winshun_test(tst_queryhistory LIBRARIES wscore)
+winshun_test(tst_seasonaltheme LIBRARIES wscore)
+winshun_test(tst_startup SOURCES app/UiFont.cpp app/platform/ReadAhead.cpp INCLUDES app LIBRARIES wscore Qt6::Gui dwrite gdi32 user32)
 # The programs kept in the notification area, listed in 应用 › 运行 (GitHub #738).
 winshun_test(tst_trayprograms LIBRARIES wscore)
 winshun_test(tst_pluginreadme SOURCES app/PluginReadme.cpp INCLUDES app LIBRARIES wscore Qt6::Gui)
@@ -161,10 +163,18 @@ winshun_app_test(tst_clipboardclear 90 --preview-results --clipboard-clear --ren
 winshun_test(tst_querysyntax LIBRARIES wscore)
 
 winshun_test(tst_fuzzymatch LIBRARIES wscore)
+winshun_test(tst_packagedapp LIBRARIES wscore)
+# The types and folders listed first (Settings::preferredTypes, preferredFolders).
+winshun_test(tst_preferred LIBRARIES wscore)
 
 winshun_test(tst_panelcolumns SOURCES app/PanelColumns.cpp app/platform/IniStore.cpp INCLUDES app LIBRARIES wscore Qt6::Qml)
 
 winshun_test(tst_explorerview SOURCES app/platform/FolderViewHit.cpp INCLUDES app LIBRARIES oleacc oleaut32 ole32 user32)
+winshun_test(tst_explorerselection
+    SOURCES app/platform/ExplorerSelection.cpp app/platform/FileManagers.cpp app/platform/IniStore.cpp app/platform/FolderViewHit.cpp
+        app/platform/Integrity.cpp app/platform/Shell.cpp
+    INCLUDES app
+    LIBRARIES wscore Qt6::Gui ole32 oleaut32 oleacc shell32 shlwapi user32 advapi32 taskschd userenv)
 
 add_test(NAME tst_previewinteractions COMMAND WinShun --preview-results
     "${CMAKE_CURRENT_BINARY_DIR}/preview-interactions" --preview-interactions)
@@ -201,6 +211,9 @@ winshun_app_test(tst_launcherfilters 90 --preview-results --file-type-folder --r
 # temporary profiles and process-local HKCU redirection. No clipboard writes.
 winshun_app_test(tst_onboarding 90 --probe-runtime --onboarding-probe fresh --renderer d3d11)
 
+# The settings search finds, without their pages, what the pages have (GitHub #807); the last few pages stay, no more.
+winshun_app_test(tst_settingssearch 90 --probe-runtime --settings-search-check --renderer d3d11)
+
 # When a portable copy offers to update the index service it installed (GitHub #243).
 winshun_test(tst_serviceupdate INCLUDES app)
 
@@ -210,7 +223,7 @@ winshun_test(tst_displaygeometry
     SOURCES app/Placement.cpp app/platform/IniStore.cpp app/SavedWindowSize.cpp app/SystemTheme.cpp app/Phosphor.cpp
             app/platform/WindowEffects.cpp app/platform/Foreground.cpp
     INCLUDES app core
-    LIBRARIES Qt6::Gui Qt6::Qml comctl32 dwmapi ole32 shell32 user32 advapi32)
+    LIBRARIES wscore Qt6::Gui Qt6::Qml comctl32 dwmapi ole32 shell32 user32 advapi32)
 
 set(file_dialog_backend
     ${PROJECT_SOURCE_DIR}/src/app/platform/FileDialog.cpp
@@ -397,6 +410,12 @@ winshun_test(tst_capture SOURCES capture/CaptureSession.cpp capture/AnnotationMo
 # Space-hold-to-move gestures in CaptureSession (selection drag, resize, annotations).
 winshun_test(tst_capturespace SOURCES capture/CaptureSession.cpp capture/AnnotationModel.cpp LIBRARIES wscapture Qt6::Qml)
 
+# Elements added to the selection with Shift held, the toolbar out of their way (GitHub #776).
+winshun_test(tst_captureshift SOURCES capture/CaptureSession.cpp capture/AnnotationModel.cpp LIBRARIES wscapture Qt6::Qml)
+
+# The QR codes in the selection: the marks by them and 二维码 on the toolbar.
+winshun_test(tst_capturecodes SOURCES capture/CaptureSession.cpp capture/AnnotationModel.cpp LIBRARIES wscapture Qt6::Qml ZXing::ZXing)
+
 # The Band-2 UIAccess capture surface protocol and plugin-side bridge.
 winshun_test(tst_capturesurface
     SOURCES capture/CaptureSurfaceBridge.cpp capture/CaptureSurfaceBridge.h
@@ -449,6 +468,10 @@ winshun_test(tst_annotmodel
     # Qt6::Qml only for QML_ELEMENT's macros: no QML imports to look for.
     PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
+# Boxes lining up with one another as they are dragged (src/capture/Align).
+winshun_test(tst_align SOURCES capture/AnnotationModel.cpp LIBRARIES wscapture Qt6::Qml
+    PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # The presenter (GitHub #189): its rules
 # (PresenterState), the session with no window (Presenter: boards, back,
 # through, undo across screens, styles), the transparent compositor, and how
@@ -459,7 +482,7 @@ winshun_test(tst_presenter
     PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
 winshun_test(tst_traymenu
-    SOURCES capture/PinManager.cpp capture/PinWindow.cpp app/platform/ShellDialogs.cpp app/platform/DragOut.cpp app/TrayMenu.cpp
+    SOURCES capture/PinManager.cpp capture/PictureSave.cpp capture/PinWindow.cpp app/platform/ShellDialogs.cpp app/platform/DragOut.cpp app/TrayMenu.cpp
             app/SystemTheme.cpp app/Phosphor.cpp app/platform/WindowEffects.cpp app/platform/Foreground.cpp
     INCLUDES app
     LIBRARIES wscore wscapture Qt6::Quick comctl32 dwmapi gdi32 imm32 ole32 oleacc oleaut32 shcore shell32 user32
@@ -639,6 +662,9 @@ winshun_test(tst_savedue INCLUDES core LIBRARIES Qt6::Core)
 # Recent shortcuts listed newest first without touching their targets.
 winshun_test(tst_recentfolders SOURCES app/RecentFolders.cpp INCLUDES app LIBRARIES Qt6::Core ole32 shell32)
 
+# Where chat programs keep the files somebody sent, offered for 最近修改.
+winshun_test(tst_receivedfolders SOURCES app/ReceivedFolders.cpp INCLUDES app LIBRARIES Qt6::Core)
+
 # Backups of the settings: what goes in, unchanged ones skipped, old ones
 # removed, and restoring (a path leaving the folder refused), some parts only
 # (GitHub #502); the plugins' passwords sealed with the backup password, in
@@ -759,8 +785,8 @@ winshun_test(tst_cli
 # again: the calculator and the conversions have edges (division by zero,
 # overflow, bad input) worth pinning down.
 winshun_test(tst_tools
-    SOURCES tools-plugin/Calc.cpp tools-plugin/Units.cpp tools-plugin/CalcHistory.cpp tools-plugin/Color.cpp tools-plugin/Codec.cpp
-    INCLUDES tools-plugin
+    SOURCES tools-plugin/Calc.cpp tools-plugin/Units.cpp tools-plugin/CalcHistory.cpp tools-plugin/CalcSelection.cpp tools-plugin/Color.cpp tools-plugin/Codec.cpp
+    INCLUDES tools-plugin plugins-common
     LIBRARIES bcrypt
     DEFINITIONS WINSHUN_TOOLS_MANIFEST="${PROJECT_SOURCE_DIR}/plugins/winshun.tools/plugin.json")
 
@@ -836,6 +862,15 @@ winshun_test(tst_gesturepad
 # case, the longest, after a word or not) and the programs left alone.
 winshun_test(tst_expander SOURCES expander-plugin/Expander.cpp INCLUDES expander-plugin LIBRARIES user32)
 
+# winshun.otp (src/otp-plugin): the codes, the files it imports, the file it
+# keeps the keys in, built in again; then the program itself over its pipe.
+winshun_test(tst_otp
+    SOURCES otp-plugin/Otp.cpp otp-plugin/Import.cpp otp-plugin/Store.cpp
+    INCLUDES otp-plugin plugins-sdk
+    LIBRARIES bcrypt crypt32 user32
+    DEFINITIONS WINSHUN_OTP_EXE="$<TARGET_FILE:WinShunOtp>"
+    DEPENDS WinShunOtp)
+
 # winshun.topmost's windows (src/topmost-plugin/Pins) and the line round one
 # on top (Border), built in again: which windows are the user's, the switch
 # itself and the line's pieces, on windows of the test's own.
@@ -859,6 +894,17 @@ winshun_test(tst_windowfind
                 WINSHUN_WINDOWFIND_MANIFEST="${PROJECT_SOURCE_DIR}/src/window-find-plugin/package/plugin.json"
     DEPENDS WinShunWindowFind)
 
+# winshun.mic-feedback (src/mic-feedback-plugin): audio level/gating DSP
+# (Meter), bottom overlay geometry/colors (Overlay), manifest validation, and
+# end-to-end JSON-RPC lifecycle of WinShunMicFeedback.exe.
+winshun_test(tst_micfeedback
+    SOURCES mic-feedback-plugin/Meter.cpp mic-feedback-plugin/Overlay.cpp mic-feedback-plugin/SessionMonitor.cpp
+    INCLUDES mic-feedback-plugin plugin
+    LIBRARIES wsplugin d2d1 dwrite ole32 shell32 shcore user32 gdi32
+    DEFINITIONS WINSHUN_MICFEEDBACK_EXE="$<TARGET_FILE:WinShunMicFeedback>"
+                WINSHUN_MICFEEDBACK_MANIFEST="${PROJECT_SOURCE_DIR}/src/mic-feedback-plugin/package/plugin.json"
+    DEPENDS WinShunMicFeedback)
+
 # winshun.archive (src/archive-plugin): its index of the names inside archives
 # (Index), built in again; the reading of archives (libarchive, linked into
 # the plugin's program with the C runtime) is asked of WinShunArchive.exe
@@ -877,6 +923,15 @@ winshun_test(tst_archive
 winshun_test(tst_archivepreview
     LIBRARIES wscore miniz psapi
     DEFINITIONS WINSHUN_ARCHIVE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/archives"
+    DEPENDS WinShunExtract)
+
+# The pages of a PDF in the preview (GitHub #813): what the document reader
+# draws of them (WinShunExtract.exe, kept open through DocExtractor), the thread
+# that asks for it (src/app/PdfPageRenderer) and where each page is (PdfPageModel).
+winshun_test(tst_pdfpreview
+    SOURCES app/PdfPageModel.cpp app/PdfPageModel.h app/PdfPageRenderer.cpp
+    INCLUDES app
+    LIBRARIES wscore Qt6::Quick
     DEPENDS WinShunExtract)
 
 # winshun.bookmarks (src/bookmarks-plugin/Bookmarks), built in again: reading
@@ -960,10 +1015,13 @@ winshun_test(tst_pluginsdk
     INCLUDES plugins-sdk
     DEFINITIONS WINSHUN_SDK_SETTINGS_DEMO="$<TARGET_FILE:sdk_settings_demo>"
     DEPENDS sdk_settings_demo)
+# Who may open the pipe of an elevated runner (website 9af88c2d).
+winshun_test(tst_elevatedpipe LIBRARIES wsplugin advapi32)
 winshun_test(tst_plugin
     # ... and a Scintilla editor's selection
     SOURCES app/platform/Power.cpp # Power: the power tool, with the test's performer
-            app/platform/SelectedText.cpp app/platform/ComWorker.cpp # the selected_text tool
+            app/platform/SelectedText.cpp app/platform/ComWorker.cpp # the selected_text and replace_selection tools
+            app/platform/Paster.cpp app/platform/Foreground.cpp
             app/platform/ScintillaText.cpp)
 qt_add_executable(plugin_qt plugin_qt.cpp)
 target_link_libraries(plugin_qt PRIVATE winshun_options Qt6::Quick)
@@ -987,6 +1045,7 @@ target_compile_definitions(tst_plugin PRIVATE
     WINSHUN_TEST_PLUGINS="${CMAKE_CURRENT_SOURCE_DIR}/plugins"
     WINSHUN_SOURCE_PLUGINS="${PROJECT_SOURCE_DIR}/plugins"
     WINSHUN_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
+target_compile_options(tst_plugin PRIVATE /bigobj) # as tst_core
 add_dependencies(tst_plugin WinShunPluginHost plugin_fake)
 
 # The Python SDK (src/plugins-sdk/winshun.py), driven over its pipes as Win顺
@@ -1098,10 +1157,14 @@ winshun_test(tst_pinhistory LIBRARIES wscapture PROPERTIES ENVIRONMENT "QT_QPA_P
 # down and goes back, and what hangs with its files (only its own are deleted).
 winshun_test(tst_clothesline LIBRARIES wscapture PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# 拼图 (#802, src/capture/Collage): where each picture goes down or across,
+# the bounds of gaps and size, and the pixels of the whole and its preview.
+winshun_test(tst_collage LIBRARIES wscapture)
+
 # Pin groups (#451): pure group store CRUD/cycling/JSON serialization plus real
 # PinManager visibility switching, moving, non-destructive deletion, and closeOthers.
 winshun_test(tst_pingroups
-    SOURCES capture/PinManager.cpp capture/PinWindow.cpp
+    SOURCES capture/PinManager.cpp capture/PictureSave.cpp capture/PinWindow.cpp
     INCLUDES app core
     LIBRARIES wscapture dwmapi gdi32 imm32 shcore user32
     PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -1111,7 +1174,7 @@ winshun_test(tst_pingroups
 # a pin goes when its monitor is gone, and the real PinManager keeping pins
 # as they change and bringing them back without the focus.
 winshun_test(tst_pinkeep
-    SOURCES capture/PinManager.cpp capture/PinWindow.cpp
+    SOURCES capture/PinManager.cpp capture/PictureSave.cpp capture/PinWindow.cpp
     INCLUDES app core
     LIBRARIES wscapture dwmapi gdi32 imm32 shcore user32
     PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -1121,7 +1184,7 @@ winshun_test(tst_pinkeep
 winshun_test(tst_picturewrite
     SOURCES app/PictureFile.cpp
     INCLUDES app
-    LIBRARIES wscapture wsextract pdfium ole32 windowscodecs
+    LIBRARIES wscapture wsextract pdfium webp ole32 windowscodecs
     PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # Dialog search bar suggestion sources (#438): selective source filtering,

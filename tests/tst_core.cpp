@@ -1,3 +1,4 @@
+#include "MakePdf.h"
 #include "TestJunction.h"
 #include "AppCatalog.h"
 #include "AppLogo.h"
@@ -35,6 +36,7 @@
 #include "IndexFolder.h"
 #include "IndexService.h"
 #include "NameSearch.h"
+#include "SearchAccel.h"
 #include "Ntfs.h"
 #include "NtfsBulk.h"
 #include "NtfsIndexer.h"
@@ -412,46 +414,6 @@ QByteArray makeCfb(const std::vector<std::pair<std::u16string, QByteArray>>& str
         out += s;
     out.append(reinterpret_cast<const char*>(fat.data()), static_cast<qsizetype>(fat.size() * 4));
     return out;
-}
-
-// A PDF of pages, each a list of lines (Helvetica, so ASCII only), with a
-// cross-reference table that points right.
-QByteArray makePdf(const std::vector<std::vector<std::string>>& pages)
-{
-    std::vector<std::string> objects;
-    const auto pageCount = pages.size();
-    std::string kids;
-    for (std::size_t p = 0; p < pageCount; ++p)
-        kids += std::to_string(3 + 2 * p) + " 0 R ";
-    const std::size_t font = 3 + 2 * pageCount;
-    objects.push_back("<< /Type /Catalog /Pages 2 0 R >>");
-    objects.push_back("<< /Type /Pages /Kids [" + kids + "] /Count " + std::to_string(pageCount) + " >>");
-    for (std::size_t p = 0; p < pageCount; ++p) {
-        std::string content = "BT /F1 12 Tf 20 180 Td";
-        for (const std::string& line : pages[p])
-            content += " (" + line + ") Tj 0 -20 Td";
-        content += " ET";
-        objects.push_back("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] /Contents " + std::to_string(4 + 2 * p)
-            + " 0 R /Resources << /Font << /F1 " + std::to_string(font) + " 0 R >> >> >>");
-        objects.push_back("<< /Length " + std::to_string(content.size()) + " >>\nstream\n" + content + "\nendstream");
-    }
-    objects.push_back("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
-    std::string pdf = "%PDF-1.4\n";
-    std::vector<std::size_t> offsets;
-    for (std::size_t i = 0; i < objects.size(); ++i) {
-        offsets.push_back(pdf.size());
-        pdf += std::to_string(i + 1) + " 0 obj\n" + objects[i] + "\nendobj\n";
-    }
-    const std::size_t xref = pdf.size();
-    pdf += "xref\n0 " + std::to_string(objects.size() + 1) + "\n0000000000 65535 f \n";
-    for (const std::size_t o : offsets) {
-        char line[24];
-        std::snprintf(line, sizeof line, "%010zu 00000 n \n", o);
-        pdf += line;
-    }
-    pdf += "trailer\n<< /Size " + std::to_string(objects.size() + 1) + " /Root 1 0 R >>\nstartxref\n"
-        + std::to_string(xref) + "\n%%EOF\n";
-    return QByteArray::fromStdString(pdf);
 }
 
 // A Photoshop file with nothing but its flattened picture: `planes` one
@@ -8827,6 +8789,8 @@ private slots:
         QVERIFY(unc::isUnc(L"\\\\nas\\docs") && !unc::isUnc(L"\\\\.\\C:") && !unc::isUnc(L"C:\\"));
         QCOMPARE(unc::host(L"\\\\nas\\docs\\a"), std::wstring_view(L"nas"));
         QCOMPARE(unc::host(L"\\\\192.168.1.10"), std::wstring_view(L"192.168.1.10")); // signing in to a server
+        QVERIFY(unc::sameHost(L"\\\\Synology-NAS\\docs\\a", L"\\\\synology-nas")); // all of its shares, after signing in
+        QVERIFY(!unc::sameHost(L"\\\\nas\\docs", L"\\\\nas2\\docs") && !unc::sameHost(L"C:\\a", L"C:\\a"));
         QVERIFY(unc::shareRoot(L"\\\\192.168.1.10").empty());
         QCOMPARE(unc::shareRoot(L"\\\\nas\\docs\\a\\b"), std::wstring_view(L"\\\\nas\\docs"));
         QVERIFY(unc::contains(L"\\\\nas\\docs", L"\\\\NAS\\Docs\\a"));
@@ -10652,6 +10616,152 @@ private slots:
         QVERIFY(cancelled.cancelled);
     }
 
+    void nameSearchDenseBoundaryAtMaxMatched()
+    {
+        // maxMatched = max(distinctNames / 4, 4096) = 4096 for this small
+        // index (the root name and 4096 file names): exactly that many
+        // distinct names match, which the distinct-name pass may hold.
+        FileIndex index;
+        const EntryId root = index.addRoot("C:");
+        for (int i = 0; i < 4096; ++i)
+            index.add(root, "dense" + std::to_string(i), 0);
+        WorkerPool pool(4);
+        QVERIFY(warmSearchAccel(index, pool));
+        std::vector<EntryId> moved;
+        std::uint64_t epoch = 0;
+        const auto accel = index.cachedSearchAccel(moved, epoch);
+        QVERIFY(accel);
+        QCOMPARE(accel->distinctNames, std::uint32_t {4097});
+        const std::size_t maxMatched = std::max<std::size_t>(accel->distinctNames / 4, 4096);
+        QCOMPARE(maxMatched, std::size_t {4096});
+
+        const NameMatcher matcher(ws::parseQuery(u"dense"_s));
+        bool overLimit = false;
+        QCOMPARE(matchDistinctNamesAccelForTest(index, matcher, maxMatched, pool, overLimit), std::size_t {4096});
+        QVERIFY(!overLimit);
+        const auto out = searchNames(index, matcher, {.limit = 10}, pool, {});
+        QVERIFY(!out.cancelled);
+        QCOMPARE(out.totalMatches, maxMatched);
+        QCOMPARE(out.hits.size(), std::size_t {10});
+    }
+
+    void nameSearchDenseBoundaryMaxMatchedPlusOne()
+    {
+        // One more distinct matching name than maxMatched: the pass stops at
+        // the limit -- overLimit set, no names held -- and search() still
+        // finds every match through the EntryScan fallback.
+        FileIndex index;
+        const EntryId root = index.addRoot("C:");
+        for (int i = 0; i < 4097; ++i)
+            index.add(root, "dense" + std::to_string(i), 0);
+        WorkerPool pool(4);
+        QVERIFY(warmSearchAccel(index, pool));
+        std::vector<EntryId> moved;
+        std::uint64_t epoch = 0;
+        const auto accel = index.cachedSearchAccel(moved, epoch);
+        QVERIFY(accel);
+        QCOMPARE(accel->distinctNames, std::uint32_t {4098});
+        const std::size_t maxMatched = std::max<std::size_t>(accel->distinctNames / 4, 4096);
+        QCOMPARE(maxMatched, std::size_t {4096});
+
+        const NameMatcher matcher(ws::parseQuery(u"dense"_s));
+        bool overLimit = false;
+        QCOMPARE(matchDistinctNamesAccelForTest(index, matcher, maxMatched, pool, overLimit), std::size_t {0});
+        QVERIFY(overLimit);
+        const auto out = searchNames(index, matcher, {.limit = 10}, pool, {});
+        QVERIFY(!out.cancelled);
+        QCOMPARE(out.totalMatches, std::size_t {4097});
+        QCOMPARE(out.hits.size(), std::size_t {10});
+    }
+
+    void nameSearchDenseOverLimitPaths()
+    {
+        // Multi-chunk index exercising every distinct-name fast path with
+        // bounded and unbounded limits: zero-match, maxMatches==0, exact cache,
+        // prefix narrowing, extension buckets (decides & parallel classify),
+        // multi-chunk chunk-stream scan, and general parallel chunk scan.
+        FileIndex index;
+        const EntryId root = index.addRoot("C:");
+        constexpr std::size_t kDense = 12000;
+        for (std::size_t i = 0; i < kDense; ++i)
+            index.add(root, "dense_long_name_padding_" + std::to_string(i) + ".jpg", 0);
+        for (int i = 0; i < 64; ++i)
+            index.add(root, "other_" + std::to_string(i) + ".txt", 0);
+
+        WorkerPool pool(4);
+        QVERIFY(warmSearchAccel(index, pool));
+        std::vector<EntryId> moved;
+        std::uint64_t epoch = 0;
+        const auto accel = index.cachedSearchAccel(moved, epoch);
+        QVERIFY(accel);
+        QVERIFY(accel->indexedNameChunks >= 2);
+
+        bool overLimit = true;
+
+        // Zero-match must never be flagged as overLimit.
+        const NameMatcher zeroMatcher(ws::parseQuery(u"nomatchxyz"_s));
+        QCOMPARE(matchDistinctNamesAccelForTest(index, zeroMatcher, 4096, pool, overLimit), std::size_t {0});
+        QVERIFY(!overLimit);
+        const auto zeroOut = searchNames(index, zeroMatcher, {.limit = 10}, pool, {});
+        QCOMPARE(zeroOut.totalMatches, std::size_t {0});
+
+        // maxMatches == 0 means unlimited; subsequent bounded exact-cache hits
+        // still enforce their limit.
+        const NameMatcher denseMatcher(ws::parseQuery(u"dense"_s));
+        QCOMPARE(matchDistinctNamesAccelForTest(index, denseMatcher, 0, pool, overLimit), kDense);
+        QVERIFY(!overLimit);
+        QCOMPARE(matchDistinctNamesAccelForTest(index, denseMatcher, 4096, pool, overLimit), std::size_t {0});
+        QVERIFY(overLimit);
+        QCOMPARE(matchDistinctNamesAccelForTest(index, denseMatcher, kDense, pool, overLimit), kDense);
+        QVERIFY(!overLimit);
+
+        // Prefix narrowing from the cached "dense" result enforces maxMatches.
+        const NameMatcher narrowMatcher(ws::parseQuery(u"dense_long"_s));
+        QCOMPARE(matchDistinctNamesAccelForTest(index, narrowMatcher, 4096, pool, overLimit), std::size_t {0});
+        QVERIFY(overLimit);
+        QCOMPARE(matchDistinctNamesAccelForTest(index, narrowMatcher, kDense, pool, overLimit), kDense);
+        QVERIFY(!overLimit);
+
+        // Multi-chunk literal chunk-stream early-stop and fallback completeness.
+        const NameMatcher chunkMatcher(ws::parseQuery(u"padding"_s));
+        QCOMPARE(matchDistinctNamesAccelForTest(index, chunkMatcher, 100, pool, overLimit), std::size_t {0});
+        QVERIFY(overLimit);
+        const auto chunkOut = searchNames(index, chunkMatcher, {.limit = 10}, pool, {});
+        QVERIFY(!chunkOut.cancelled);
+        QCOMPARE(chunkOut.totalMatches, kDense);
+
+        // Extension bucket fast path (decides == true).
+        const NameMatcher extDecides(ws::parseQuery(u"ext:jpg"_s));
+        QVERIFY(extDecides.extensionFastPath().decides);
+        QCOMPARE(matchDistinctNamesAccelForTest(index, extDecides, kDense - 1, pool, overLimit), std::size_t {0});
+        QVERIFY(overLimit);
+        QCOMPARE(matchDistinctNamesAccelForTest(index, extDecides, kDense, pool, overLimit), kDense);
+        QVERIFY(!overLimit);
+        const auto extOut = searchNames(index, extDecides, {.limit = 10}, pool, {});
+        QCOMPARE(extOut.totalMatches, kDense);
+
+        // Extension bucket parallel classify path (decides == false, totalCand > 4096).
+        const NameMatcher extFiltered(ws::parseQuery(u"ext:jpg padding"_s));
+        QVERIFY(!extFiltered.extensionFastPath().extensions.empty());
+        QVERIFY(!extFiltered.extensionFastPath().decides);
+        QCOMPARE(matchDistinctNamesAccelForTest(index, extFiltered, 4096, pool, overLimit), std::size_t {0});
+        QVERIFY(overLimit);
+        QCOMPARE(matchDistinctNamesAccelForTest(index, extFiltered, kDense, pool, overLimit), kDense);
+        QVERIFY(!overLimit);
+
+        // General parallel chunk scan (no extension or literal fast path).
+        const NameMatcher generalMatcher(ws::parseQuery(u"regex:[0-9]{4}"_s));
+        QVERIFY(generalMatcher.extensionFastPath().extensions.empty());
+        QVERIFY(generalMatcher.literalFastPath().mode == NameMatcher::LiteralFastPath::Mode::None);
+        QCOMPARE(matchDistinctNamesAccelForTest(index, generalMatcher, 4096, pool, overLimit), std::size_t {0});
+        QVERIFY(overLimit);
+        const auto genOut = searchNames(index, generalMatcher, {.limit = 10}, pool, {});
+        QVERIFY(!genOut.cancelled);
+        QCOMPARE(genOut.totalMatches, std::size_t {11000}); // 1000..11999 have >= 4 digits
+        QCOMPARE(matchDistinctNamesAccelForTest(index, generalMatcher, 11000, pool, overLimit), std::size_t {11000});
+        QVERIFY(!overLimit);
+    }
+
     void nameSearchTestsNamesFirst()
     {
         // A search rules names out first (NameMatcher::nameMayMatch), once per
@@ -10815,39 +10925,6 @@ private slots:
         QCOMPARE(index.modified(future), 0xC000'0000u);
     }
 
-    // 优先显示的文件类型 (PreferredTypes): any case, without the dot; a
-    // name's extension as the index has it (after its last dot).
-    void preferredTypesTable()
-    {
-        const PreferredTypes none;
-        QVERIFY(none.empty());
-        QVERIFY(!none.has("exe"));
-        QVERIFY(!none.hasName("curl.exe"));
-
-        const PreferredTypes types({"exe", "PS1", "", "averyveryverylongone", "exe"});
-        QVERIFY(!types.empty());
-        QVERIFY(types.has("exe"));
-        QVERIFY(types.has("EXE"));
-        QVERIFY(types.has("ps1"));
-        QVERIFY(!types.has("ex"));
-        QVERIFY(!types.has("exe2"));
-        QVERIFY(!types.has(""));
-        QVERIFY(!types.has("averyveryverylongone")); // longer than any extension kept
-        QVERIFY(types.hasName("curl.EXE"));
-        QVERIFY(types.hasName("node-v22.tar.exe"));
-        QVERIFY(!types.hasName("curl.exe.bak"));
-        QVERIFY(!types.hasName("exe"));
-        QVERIFY(!types.hasName("curl."));
-
-        // At most 32 kept.
-        std::vector<std::string> many;
-        for (int i = 0; i < 40; ++i)
-            many.push_back("x" + std::to_string(i));
-        const PreferredTypes full(many);
-        QVERIFY(full.has("x31"));
-        QVERIFY(!full.has("x32"));
-    }
-
     void extensionRanking()
     {
         FileIndex index;
@@ -10881,152 +10958,6 @@ private slots:
         QVERIFY(!compound.matchNameDetailed("归档.tar.gz.bak").exactSuffix);
         QVERIFY(!NameMatcher(ws::parseQuery(u".pack | other"_s)).matchNameDetailed("test.pack").exactSuffix);
         QVERIFY(!NameMatcher(ws::parseQuery(u".pack | other"_s)).matchPathDetailed(u"F:\\test.pack"_s, false).exactSuffix);
-    }
-
-    // The scores the types listed first get (forum #104, #116), in the
-    // search over the index: comparable matches go their way, much better
-    // ones stay ahead, and a program named just what was typed loses nothing
-    // for being in a program folder. Only by match.
-    void nameSearchPreferredTypes()
-    {
-        FileIndex index;
-        const EntryId f = index.addRoot("F:");
-        const EntryId test = index.add(f, "wsexetest", EntryFlag::Directory);
-        const EntryId folder = index.add(test, "curl", EntryFlag::Directory);
-        const EntryId header = index.add(test, "curl.h", 0);
-        const EntryId exe = index.add(test, "curl.exe", 0);
-        index.add(test, "curl-config", 0);
-        index.add(test, "libcurl.dll", 0);
-        const EntryId notes = index.add(test, "curl tools.txt", 0); // at the start, as:
-        const EntryId updater = index.add(test, "curl-updater.exe", 0);
-        const EntryId c = index.addRoot("C:");
-        const auto aside = static_cast<std::uint8_t>(EntryFlag::Directory | EntryFlag::LowPriority);
-        const EntryId windows = index.add(c, "Windows", aside);
-        const EntryId system32 = index.add(windows, "System32", aside);
-        const EntryId systemCurl = index.add(system32, "curl.exe", EntryFlag::LowPriority);
-        const EntryId helper = index.add(system32, "curl-helper.exe", EntryFlag::LowPriority);
-        WorkerPool pool(4);
-        const NameMatcher matcher(ws::parseQuery(u"curl"_s));
-        const PreferredTypes programs({"exe", "bat", "cmd", "ps1", "msi"});
-
-        const auto scores = [&](const NameSearchOptions& options) {
-            std::unordered_map<EntryId, int> out;
-            for (const NameHit& hit : searchNames(index, matcher, options, pool, {}).hits)
-                out[hit.id] = hit.score;
-            return out;
-        };
-        auto plain = scores({.limit = 20, .kindsApart = true});
-        QCOMPARE(plain.size(), std::size_t {9});
-        // As before: the folder, the header, then the program.
-        QVERIFY(plain[folder] > plain[header]);
-        QVERIFY(plain[header] > plain[exe]);
-        QVERIFY(plain[notes] > plain[updater]);
-        QVERIFY(plain[header] > plain[systemCurl]);
-
-        auto preferred = scores({.limit = 20, .kindsApart = true, .preferred = programs});
-        QCOMPARE(preferred[exe], plain[exe] + PreferredTypes::kBonus);
-        QVERIFY(preferred[exe] > preferred[header]);
-        QVERIFY(preferred[updater] > preferred[notes]); // comparable: the program first
-        // Much better matches stay ahead: the folder named so, the header named so.
-        QVERIFY(preferred[folder] > preferred[updater]);
-        QVERIFY(preferred[header] > preferred[updater]);
-        // C:\Windows\System32\curl.exe is the curl asked for, in a program folder or not...
-        QVERIFY(preferred[systemCurl] > preferred[header]);
-        QCOMPARE(preferred[systemCurl], plain[systemCurl] + PreferredTypes::kBonus + 35);
-        // ... but the rest of a program folder stays below the user's own.
-        QVERIFY(preferred[helper] < preferred[notes]);
-        QCOMPARE(preferred[helper], plain[helper] + PreferredTypes::kBonus);
-        QCOMPARE(preferred[folder], plain[folder]);
-
-        // By time, or by a column, the scores are as they were (ties only).
-        QVERIFY(scores({.limit = 20, .rankBy = RankBy::Newest, .kindsApart = true, .preferred = programs})
-            == scores({.limit = 20, .rankBy = RankBy::Newest, .kindsApart = true}));
-        QVERIFY(scores({.limit = 20, .order = {SortKey::Name, false}, .preferred = programs})
-            == scores({.limit = 20, .order = {SortKey::Name, false}}));
-        // Empty: nothing listed first.
-        QVERIFY(scores({.limit = 20, .kindsApart = true, .preferred = PreferredTypes()}) == plain);
-        // Another list: the header's type.
-        auto headers = scores({.limit = 20, .kindsApart = true, .preferred = PreferredTypes({"H"})});
-        QVERIFY(headers[header] > headers[exe]);
-        QCOMPARE(headers[exe], plain[exe]);
-    }
-
-    // The same through the engine (arrange): among the names typed just so,
-    // the types listed first come first, in 全部 and 文件, folders first or
-    // not; a folder named so still goes before a program that only begins
-    // so; by time, nothing changes.
-    void preferredTypesFirst()
-    {
-        QTemporaryDir dir;
-        IndexService::Options options;
-        options.content.enabled = false;
-        IndexService service(dir.path() + u"/index"_s, options);
-        {
-            const auto index = service.index();
-            const auto lock = index->writeLock();
-            const EntryId f = index->addRoot("F:");
-            const EntryId test = index->add(f, "wsexetest", EntryFlag::Directory);
-            index->add(test, "curl", EntryFlag::Directory);
-            for (const char* name : {"curl.h", "curl.exe", "curl-config", "libcurl.dll", "tools-helper.exe"})
-                index->add(test, name, 0);
-            index->add(test, "tools", EntryFlag::Directory);
-            index->add(test, ".pack.exe", 0);
-            index->add(test, "folder.pack", EntryFlag::Directory);
-            index->add(test, "report.PACK", EntryFlag::LowPriority);
-            const EntryId c = index->addRoot("C:");
-            const auto aside = static_cast<std::uint8_t>(EntryFlag::Directory | EntryFlag::LowPriority);
-            const EntryId system32 = index->add(index->add(c, "Windows", aside), "System32", aside);
-            index->add(system32, "curl.exe", EntryFlag::LowPriority);
-            FileTime t = 1'700'000'000;
-            for (std::size_t i = 0; i < index->slotCount(); ++i)
-                index->setModified(static_cast<EntryId>(i), t += 100); // each a little later
-        }
-        SearchEngine engine(&service);
-        QSignalSpy spy(&engine, &SearchEngine::resultsReady);
-        const auto search = [&](const QString& text, Scope scope, const QStringList& preferred,
-                                KindOrder kindOrder = KindOrder::FilesFirst, RankBy rankBy = RankBy::Match) {
-            spy.clear();
-            SearchEngine::Request request;
-            request.text = text;
-            request.scope = scope;
-            request.preferredTypes = preferred;
-            request.kindOrder = kindOrder;
-            request.rankBy = rankBy;
-            engine.submit(std::move(request));
-            QStringList paths;
-            if (!spy.wait(5000))
-                return QStringList {u"(no results)"_s};
-            for (const SearchResult& r : spy.at(0).at(1).value<SearchResults>())
-                paths.append(r.path);
-            return paths;
-        };
-        const QStringList programs {u"exe"_s, u"bat"_s, u"cmd"_s, u"ps1"_s, u"msi"_s};
-        const QString exe = u"F:\\wsexetest\\curl.exe"_s;
-        const QString systemExe = u"C:\\Windows\\System32\\curl.exe"_s;
-        const QString folder = u"F:\\wsexetest\\curl"_s;
-        const QString header = u"F:\\wsexetest\\curl.h"_s;
-
-        // Forum #116: "curl" lists curl.exe first, not the folder curl or curl.h.
-        for (const Scope scope : {Scope::All, Scope::Files}) {
-            const auto suffix = search(u".pack"_s, scope, programs, KindOrder::FoldersFirst);
-            QCOMPARE(suffix.size(), 3);
-            QCOMPARE(suffix.first(), u"F:\\wsexetest\\report.PACK"_s);
-            const QStringList found = search(u"curl"_s, scope, programs);
-            QCOMPARE(found.mid(0, 4), (QStringList {exe, systemExe, folder, header}));
-            QCOMPARE(found.size(), 6);
-        }
-        QCOMPARE(search(u"curl"_s, Scope::All, programs, KindOrder::FoldersFirst).mid(0, 4),
-            (QStringList {exe, systemExe, folder, header}));
-        // Empty: as before.
-        QCOMPARE(search(u"curl"_s, Scope::All, {}).mid(0, 4), (QStringList {folder, header, exe, systemExe}));
-        // Another list.
-        QCOMPARE(search(u"curl"_s, Scope::All, {u"h"_s}).first(), header);
-        // The folder named "tools" before the program that only begins so.
-        QCOMPARE(search(u"tools"_s, Scope::All, programs),
-            (QStringList {u"F:\\wsexetest\\tools"_s, u"F:\\wsexetest\\tools-helper.exe"_s}));
-        // Newest first: the list does not care.
-        QCOMPARE(search(u"curl"_s, Scope::Files, programs, KindOrder::FilesFirst, RankBy::Newest),
-            search(u"curl"_s, Scope::Files, {}, KindOrder::FilesFirst, RankBy::Newest));
     }
 
     // #600: files and folders as one list (KindOrder::Mixed), each where its
@@ -22526,6 +22457,23 @@ private slots:
         QVERIFY(score(u"ai"_s, connect) > 0); // a word
         QVERIFY(score(u"mc"_s, connect) > 0); // the start of one
         QCOMPARE(score(u"cp"_s, connect), -1); // not the end of MCP
+        // The word itself before a word it only starts, wherever each stands: in Russian the row
+        // is "Команда ws", and the WSL folders' "Сетевые и WSL папки" came first (both "a word
+        // starts so"), on a page before it.
+        Fields wsRussian;
+        wsRussian.title = u"Команда ws"_s;
+        Fields wslRussian;
+        wslRussian.title = u"Сетевые и WSL папки"_s;
+        QVERIFY(score(u"ws"_s, wsRussian) > score(u"ws"_s, wslRussian));
+        Fields wslChinese;
+        wslChinese.title = u"WSL 文件夹"_s;
+        QVERIFY(score(u"ws"_s, wsRow) > score(u"ws"_s, wslChinese)); // both start the title
+        QVERIFY(score(u"wsl"_s, wslRussian) > score(u"ws"_s, wslRussian));
+        // Still under a title that starts so, and that under the whole of one.
+        Fields wsAlone;
+        wsAlone.title = u"ws"_s;
+        QVERIFY(score(u"ws"_s, wslChinese) > score(u"ws"_s, wsRussian));
+        QVERIFY(score(u"ws"_s, wsAlone) > score(u"ws"_s, wsRow));
         // Three letters and more are found in the middle of a word still.
         QVERIFY(score(u"dows"_s, windows) > 0);
         QVERIFY(score(u"ndo"_s, windows) > 0);

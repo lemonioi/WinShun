@@ -2,6 +2,7 @@
 #include "App.h"
 #include "AppParts.h"
 #include "DoubleTapAction.h"
+#include "HeldFile.h"
 #include "UiSize.h"
 #include "AdminDialogHint.h"
 #include "AdminTapHint.h"
@@ -153,6 +154,10 @@ void App::reloadSettings()
     // it is written, and is read then. Not waited for here, on the GUI thread.
     if (ini::pending(file))
         return;
+    if (fileHeld(QDir::toNativeSeparators(file).toStdWString(), 0ms)) { // looked at again soon, not taken for an empty one
+        m_settingsReload.start();
+        return;
+    }
     Settings fresh;
     fresh.load();
     if (fresh == m_settings)
@@ -214,24 +219,15 @@ void releaseGraphics(QQuickWindow* window)
 // The pages are put away one per turn of the event loop, and destroy() is a
 // deleteLater: what they held is free a moment later, in the heap and still
 // in the working set. Then the JavaScript side goes (a collection before that
-// finds every object still there), and it is all given back: at once with the
-// window open (IdleTrim::freed), with the next giving back when it is closed.
-void App::settingsPagesWentAway(bool open)
+// finds every object still there), and it is all given back at once, the
+// window open as it is (IdleTrim::freed).
+void App::settingsPagesWentAway()
 {
-    QTimer::singleShot(1s, this, [this, open] {
-        if (m_settingsWindow && !open)
-            releaseGraphics(m_settingsWindow); // nothing if it was opened again meanwhile
-        if (m_settingsQml) {
+    QTimer::singleShot(1s, this, [this] {
+        if (m_settingsQml)
             m_settingsQml->collectGarbage();
-            if (!open)
-                m_settingsQml->trimComponentCache();
-        }
-        if (!m_idleTrim)
-            return;
-        if (open)
+        if (m_idleTrim)
             m_idleTrim->freed();
-        else
-            m_idleTrim->poke();
     });
 }
 
@@ -294,6 +290,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
     const bool created = !m_settingsWindow;
     const bool opening = created || !m_settingsWindow->isVisible();
     if (opening) {
+        SystemTheme::refreshSeasonalDate();
         m_settingsOpenClock.start();
         ++m_settingsOpening.count;
         m_settingsOpening.reused = !created;
@@ -524,7 +521,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         editor->setSearchBoxForm(searchBoxFormName(m_searchBoxForm));
         editor->setClassicTaskbar(m_classicTaskbar);
 
-        prepareBackdrop(window); // once: the format is the window's for good
+        win::keepAlpha(window, true); // once: the format is the window's for good
         window->create();
         win::attachIdleGraphics(window, 3s); // return D3D11 staging/command buffers 3s after hide while keeping instant reopen
         window->installEventFilter(this); // pasting into its fields
@@ -544,7 +541,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
                 QCoreApplication::sendEvent(window, &leave);
                 m_contentStatusTimer.stop();
                 m_idleTrim->poke(); // Qt may stay "active" after this close; do not wait for a focus event
-                m_settingsUnload.start(); // not opened again soon: its pages go (SettingsWindow.unloadPages)
+                m_settingsUnload.start(); // not opened again soon: it goes (unloadClosedSettings)
                 // An entry 设置快捷键 was for, left without keys, is not listed next time.
                 if (m_entryHotkeyPending != 0 || !m_entryHotkeyRefused.second.isEmpty()) {
                     m_entryHotkeyPending = 0;
@@ -599,7 +596,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         // Isolated runtime QA: on screen, never activated or brought to the
         // front (bringToFront may send an empty mouse event).
         m_settingsWindow->setProperty("_q_showWithoutActivating", true);
-        m_settingsWindow->show();
+        win::showInItsState(m_settingsWindow);
         return;
     }
     if (opening) {
@@ -608,7 +605,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         win::expectActivation(m_settingsWindow);
         win::setCloaked(m_settingsWindow, true); // until that frame
     }
-    m_settingsWindow->show();
+    win::showInItsState(m_settingsWindow);
     m_settingsWindow->raise();
     win::bringToFront(m_settingsWindow);
     m_settingsWindow->requestActivate();
@@ -972,6 +969,14 @@ void App::exportDiagnostics(std::function<void(const QString&)> done)
         {u"over_administrator_windows"_s, QString::fromLatin1(admintap::name(tapListener()))}};
     if (m_clipWatcher)
         context[u"clipboard"_s] = m_clipWatcher->diagnosticStatus();
+    // "The clipboard stalls" (官网反馈 dcc3b147): how long its history is, a
+    // count only.
+    if (m_clipStore && m_clipStore->isOpen()) {
+        QJsonObject clipboard = context[u"clipboard"_s].toObject();
+        clipboard[u"history_entries"_s] = static_cast<qint64>(m_clipStore->clips().size());
+        clipboard[u"history_groups"_s] = static_cast<qint64>(m_clipStore->groups().size());
+        context[u"clipboard"_s] = clipboard;
+    }
     // "Win顺 uses a lot of memory" (GitHub #459): what holds the memory
     // from going back, here; where it is, on the export thread below.
     if (m_idleTrim)
@@ -1001,7 +1006,7 @@ void App::exportDiagnostics(std::function<void(const QString&)> done)
         QStringList refused = m_settingHotkeyErrors.keys(); // "plugin/key"
         refused.sort();
         context[u"hotkeys"_s] = QJsonObject {{u"plugins"_s, held},
-            {u"plugin_refused"_s, QJsonArray::fromStringList(refused)}, {u"win_s"_s, m_winSState},
+            {u"plugin_refused"_s, QJsonArray::fromStringList(refused)}, {u"win_s"_s, m_winSState}, {u"win_shift_s"_s, m_settings.winShiftS},
             {u"win_v"_s, m_winVState}, {u"explorer_without_s"_s, winv::releasedByExplorer(L'S')},
             {u"explorer_without_v"_s, winv::releasedByExplorer(L'V')},
             // PrintScreenKeyForSnippingEnabled: anything but 0 is the Snipping Tool's.

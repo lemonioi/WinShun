@@ -3,6 +3,7 @@
 #include "Clothesline.h"
 #include "platform/Shell.h"
 
+#include "LineHanger.h"
 #include "LineWindow.h"
 
 #include <QByteArray>
@@ -26,8 +27,10 @@ namespace ws::captureplugin {
 // only while the line is down) and when it comes and goes. While it is up
 // nothing of it is on the screen: the pointer is looked at a few times a
 // second (less often while nobody is at the computer), and its resting at
-// the middle of the top edge brings the line down (line::EdgeWatch; with a
-// key to hold, only while it is down). Down,
+// the middle of the top edge brings the line down (line::EdgeWatch). To
+// either side it brings the hanger (LineHanger), and the pointer's moving
+// down to that the line, its row there. With a key to hold the whole edge
+// brings it down at once, but only while the key is down. Down,
 // the mouse goes through the window everywhere but on a card, and the
 // pointer's leaving takes it back up (line::AwayWatch). What a card does
 // goes back to the app through Callbacks.
@@ -47,6 +50,8 @@ public:
         std::function<void(const QImage&, double dpr, const QRect& where)> ocr;
         std::function<void(const QImage&)> saveAs;
         std::function<void(const QImage&)> savePdf;
+        // 加入拼图 (#802): into the 拼图 window; `where` the card was (physical).
+        std::function<void(const QImage&, const QRect& where)> collage;
         std::function<int(HWND, const std::vector<shell::MenuItem>&, POINT)> popupMenu;
         // A capture is under way, or a program is in full screen: the line keeps away.
         std::function<bool()> blocked;
@@ -84,6 +89,13 @@ public:
     bool revealed() const { return m_revealed; }
     bool busy() const { return m_dragging || m_menuOpen; }
     HWND handle() const { return m_window.handle(); } // for the preview's checks
+    bool hangerShown() const { return m_hangerWatch.showing(); }
+    // The mouse as the preview plays it, in place of the real one: where, and whether a button is down.
+    struct Mouse {
+        QPoint at;
+        bool button = false;
+    };
+    void playMouse(std::function<Mouse()> mouse) { m_mouse = std::move(mouse); }
     void onFrame(std::function<void()> frame) { m_frame = std::move(frame); }
     // How many times the pointer was looked at, and how long that took in all (the preview measures it).
     struct Watched {
@@ -102,8 +114,10 @@ private:
     enum class Why { Edge, Peek, Asked };
     void tick();
     void look(); // at the pointer: what tick() does
+    void lookAtEdge(const Mouse& mouse, qint64 now); // while it is up
     void pace();
-    void reveal(HMONITOR monitor, Why why);
+    // `near`: called from there, off the middle; the row hangs there.
+    void reveal(HMONITOR monitor, Why why, std::optional<QPoint> near = std::nullopt);
     void tuck();
     void place(HMONITOR monitor);
     void refresh(quint64 fresh = 0);
@@ -116,10 +130,14 @@ private:
     Callbacks m_callbacks;
     capture::line::Store m_store;
     LineWindow m_window;
+    LineHanger m_hanger;
+    std::function<Mouse()> m_mouse;
     std::function<void()> m_frame;
     Watched m_watched;
     QTimer m_timer;
     capture::line::EdgeWatch m_edgeWatch;
+    capture::line::HangerWatch m_hangerWatch;
+    bool m_hangerSpent = false; // it showed and was not wanted: not again before the pointer has left the edge
     capture::line::AwayWatch m_awayWatch;
     capture::line::TakenWatch m_takenWatch;
     HMONITOR m_monitor = nullptr; // where the line is down
@@ -137,6 +155,7 @@ private:
     bool m_dragging = false;
     bool m_menuOpen = false;
     bool m_loaded = false;
+    QString m_toldState; // in the log (setOptions)
     DoubleClick m_doubleClick = DoubleClick::Edit;
 };
 

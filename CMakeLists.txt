@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(WinShun
-    VERSION 0.99.9
+    VERSION 0.99.18
     DESCRIPTION "Fast file, folder and text-content search launcher for Windows"
     LANGUAGES C CXX) # C: miniz
 
@@ -12,6 +12,13 @@ endif()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Keep parallel links bounded so big builds (tests or release) do not exhaust
+# RAM and push the desktop and other apps into the page file.
+if(CMAKE_GENERATOR MATCHES "Ninja")
+    set_property(GLOBAL PROPERTY JOB_POOLS "link=2")
+    set(CMAKE_JOB_POOL_LINK link)
+endif()
 
 set(QT_NO_PRIVATE_MODULE_WARNING ON)
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core CorePrivate Gui GuiPrivate Qml Quick Sql Svg Network LinguistTools)
@@ -74,10 +81,19 @@ foreach(zstd_target zstd_decompress zstd_full)
     target_compile_definitions(${zstd_target} PRIVATE ZSTD_DISABLE_ASM)
 endforeach()
 
+# libwebp 1.6.0 (BSD, third_party/libwebp: src/ and sharpyuv/ as released, the
+# files for ARM and MIPS left out). The screenshots saved as WebP: Windows only
+# reads the format. The decoder is linked by the tests alone.
+file(GLOB webp_sources ${PROJECT_SOURCE_DIR}/third_party/libwebp/src/*/*.c ${PROJECT_SOURCE_DIR}/third_party/libwebp/sharpyuv/*.c)
+add_library(webp STATIC EXCLUDE_FROM_ALL ${webp_sources})
+target_include_directories(webp PUBLIC ${PROJECT_SOURCE_DIR}/third_party/libwebp/src PRIVATE ${PROJECT_SOURCE_DIR}/third_party/libwebp)
+target_compile_definitions(webp PRIVATE WEBP_USE_THREAD)
+set_target_properties(webp PROPERTIES AUTOMOC OFF DISABLE_PRECOMPILE_HEADERS ON)
+
 foreach(folder IN ITEMS extract core mcp plugin cli
         tools-plugin kill-plugin switches-plugin # these three come with Win顺
         archive-plugin bookmarks-plugin break-plugin cloudbackup-plugin expander-plugin explorer-tabs-plugin gestures-plugin localmodel-plugin
-        localsend-plugin semantic-plugin sync-plugin topmost-plugin translate-plugin web-plugin window-find-plugin
+        localsend-plugin mic-feedback-plugin otp-plugin semantic-plugin sync-plugin topmost-plugin translate-plugin web-plugin window-find-plugin
         capture capture-plugin ocr-search-plugin devtools-plugin modelview-plugin
         app stub service updater)
     add_subdirectory(src/${folder})
@@ -172,7 +188,7 @@ if(WINSHUN_ASAN AND MSVC)
     target_include_directories(wsfuzz PRIVATE src/core src/extract)
     target_compile_options(wsfuzz PRIVATE /fsanitize=fuzzer)
     set_target_properties(wsfuzz PROPERTIES DISABLE_PRECOMPILE_HEADERS ON) # other compiler settings
-    target_link_libraries(wsfuzz PRIVATE Qt6::Core winshun_options miniz bcrypt) # bcrypt: grams::fingerprint
+    target_link_libraries(wsfuzz PRIVATE Qt6::Core winshun_options wscore miniz) # wscore: what the parsers call besides
 endif()
 
 if(WINSHUN_BUILD_TESTS)

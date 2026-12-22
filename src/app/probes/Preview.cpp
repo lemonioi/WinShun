@@ -22,6 +22,7 @@
 #include "platform/OcrFiles.h"
 #include "platform/OcrPackage.h"
 
+#include <QAbstractNativeEventFilter>
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
@@ -47,6 +48,7 @@
 #include <QUuid>
 
 #include <windows.h>
+#include <dwmapi.h>
 #include <dbt.h>
 #include <winioctl.h>
 #include <ncrypt.h>
@@ -251,6 +253,32 @@ void showOffScreen(QQuickWindow* window)
     window->setPosition(offscreen, offscreen);
     window->show();
     keepRendering(window);
+}
+
+void keepWindowsUnseen()
+{
+    static constexpr auto cloak = [](HWND window) {
+        const BOOL on = TRUE;
+        ::DwmSetWindowAttribute(window, DWMWA_CLOAK, &on, sizeof on);
+    };
+    struct Filter final : QAbstractNativeEventFilter {
+        bool nativeEventFilter(const QByteArray&, void* message, qintptr*) override
+        {
+            const MSG* msg = static_cast<MSG*>(message);
+            if (msg->message == WM_WINDOWPOSCHANGING && !(::GetWindowLongPtrW(msg->hwnd, GWL_STYLE) & WS_CHILD))
+                cloak(msg->hwnd);
+            return false;
+        }
+    };
+    static Filter filter;
+    QCoreApplication::instance()->installNativeEventFilter(&filter);
+    // One that uncloaks itself with its first frame (WindowPlacer) is cloaked again.
+    ::SetWinEventHook(EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED, nullptr,
+        [](HWINEVENTHOOK, DWORD, HWND window, LONG object, LONG, DWORD, DWORD) {
+            if (object == OBJID_WINDOW)
+                cloak(window);
+        },
+        ::GetCurrentProcessId(), 0, WINEVENT_OUTOFCONTEXT);
 }
 
 int finish(QQuickWindow* window, bool saved, QObject* controller)
@@ -472,10 +500,19 @@ void prepare(const QStringList& args)
     else
         qputenv("QT_QUICK_BACKEND", "software"); // renders without a window on screen
     qputenv("QT_QPA_PLATFORM", resultsMode || nativeWeb ? "windows:fontengine=freetype" : "windows:fontengine=gdi");
-    if (args.contains(u"--preview-interactions"_s) || args.contains(u"--archive-preview"_s)) {
+    if (args.contains(u"--preview-interactions"_s) || args.contains(u"--archive-preview"_s) || args.contains(u"--audio-preview"_s)
+        || (args.contains(u"--pdf-preview"_s) && valueAfter(args, u"--renderer") != u"d3d11")) {
         qputenv("QT_QPA_PLATFORM", "offscreen");
         qputenv("QT_QUICK_BACKEND", "software");
         qputenv("QT_QPA_FONTDIR", qgetenv("WINDIR") + "/Fonts");
+    }
+    if (args.contains(u"--pdf-preview"_s) && valueAfter(args, u"--renderer") != u"d3d11") { // windows of the size they have on a real screen: its own is 800 x 800
+        QDir::setCurrent(QDir::tempPath()); // the platform takes no colon in its file's name
+        QFile screen(u"WinShun-preview-screen.json"_s);
+        if (screen.open(QIODevice::WriteOnly)) {
+            screen.write(R"({"screens": [{"name": "screen", "x": 0, "y": 0, "width": 2560, "height": 1440, "logicalDpi": 96, "dpr": 1}]})");
+            qputenv("QT_QPA_PLATFORM", "offscreen:configfile=" + screen.fileName().toUtf8());
+        }
     }
     // Nothing of the user's is read or written: a profile folder of its own.
     Settings::useProfile(QDir::temp().filePath(u"WinShun-preview-"_s + QUuid::createUuid().toString(QUuid::WithoutBraces).left(8)));
@@ -511,8 +548,11 @@ int run(const QStringList& args)
     const bool cardsMode = args.contains(kAiCardsFlag);
     const bool pluginUiMode = args.contains(kPluginUiFlag);
     const bool runtimeMode = args.contains(kRuntimeFlag);
-    // --style fluent|brand|tactile: every preview in that 界面风格.
+    // --style fluent|brand|tactile|liquid: every preview in that 界面风格.
     SystemTheme::setUiStyle(valueAfter(args, u"--style", u"fluent"_s));
+    // --seasonal auto|off|christmas|spring: seasonal search-bar decorations in previews (off by default for deterministic tests).
+    SystemTheme::setSeasonalMode(valueAfter(args, u"--seasonal", u"off"_s));
+    SystemTheme::setSeasonalFullTheme(args.contains(u"--seasonal-full"_s));
     // QML singletons may still watch components/ after the window and its
     // controller are gone. Clean up only after the preview's engine unwinds.
     const QString profile = Settings::profile();
@@ -532,6 +572,8 @@ int run(const QStringList& args)
     QGuiApplication::styleHints()->setCursorFlashTime(0); // a caret that blinks makes two pictures of one state
     g_edges = args.contains(u"--edges"_s) || args.contains(u"--tree"_s);
     QGuiApplication::styleHints()->setColorScheme(args.contains(u"--dark"_s) ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+    if (QGuiApplication::platformName() == u"offscreen") // which keeps no colour scheme of its own
+        SystemTheme::setDarkForPreview(args.contains(u"--dark"_s));
     // --glass [--glass-levels 透明程度,卡片清晰度]: the windows see-through as a
     // user has them, and every picture of the run over a stand-in desktop.
     const bool glass = args.contains(u"--glass"_s);

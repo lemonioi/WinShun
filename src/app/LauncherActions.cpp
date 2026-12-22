@@ -192,12 +192,12 @@ void Launcher::pasteInto(const SearchResult& folder)
     QMetaObject::invokeMethod(this, paste, Qt::QueuedConnection);
 }
 
-void Launcher::copyText(const QString& text)
+void Launcher::copyText(const QString& text, bool secret)
 {
     if (m_textCopier)
-        m_textCopier(text);
+        m_textCopier(text, secret);
     else
-        shell::copyText(text);
+        shell::copyText(text, secret);
 }
 
 void Launcher::recycleFiles(const QStringList& files, std::function<void(bool)> done)
@@ -683,16 +683,16 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
             shell::open(r.path, action == RunAsAdmin, reportFailure(r.name));
         if (fromSearch)
             markOpened(r);
-        if (fromSearch && action == Open && !m_pinned) { // back soon with the same words: tellPinHint
-            m_lookedAt.start();
-            m_lookedQuery = m_query;
-        }
+        if (fromSearch && action == Open)
+            leftToLook(); // back soon with the same words: tellPinHint
         emit dismissRequested();
         break;
     case Reveal:
         remember(r.path, m_shownText);
         if (!m_revealer || !m_revealer(r.path))
             shell::reveal(r.path);
+        if (fromSearch)
+            leftToLook(); // looking where each one is, too (GitHub #819)
         emit dismissRequested();
         break;
     case CopyPath:

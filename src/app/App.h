@@ -294,8 +294,8 @@ private:
     bool settingsShown() const; // the settings window on show (it is kept, hidden, once made)
     void settingsFirstFrame(int opening); // after the first frame of an opening: what waited for it
     // The settings window put pages away: once their objects are gone, what
-    // they held goes back (and, closed, what the window draws with).
-    void settingsPagesWentAway(bool open);
+    // they held goes back.
+    void settingsPagesWentAway();
     bool showOnboarding(const StartOptions& options);
     void revealOnboarding(); // the guide's window up and in front
     void finishOnboarding(const StartOptions& options);
@@ -533,9 +533,18 @@ private:
     // The taskbar button was clicked (`clicked`), or Win+S pressed: the
     // launcher over the taskbar, or away again.
     void toggleAtTaskbar(bool clicked);
+    void openWindowsSearch(); // Win+S while it is ours only because Win+Shift+S is (Settings::winShiftS)
+    // GitHub #820, for the screenshot plugin's settings (its tool win_shift_s): who has Win+Shift+S now,
+    // "windows", "busy" (Explorer restarting), "waiting" (for it to), "taken" (with Win+S, which opens
+    // Win顺), "lent" (for the plugin alone); taken for it, "failed" when the registry refuses; and back.
+    QString winShiftSState() const;
+    QString takeWinShiftS();
+    void giveBackWinShiftS();
     void startScreenClip(); // Win+Shift+S, which Explorer gives up with Win+S
     void applyTypeToSearch(); // typing in the Start menu, in Explorer, Ctrl+V there (TypeToSearch), as the settings say
     void applyQuickLook(); // 空格预览, as the settings say (applyTypeToSearch)
+    void dropQuickLook();
+    void renewFolderWatch(); // Explorer started again: what waits beside its windows, made anew
     void tellTypingPreview(); // the hook: whether 空格预览 is up
     void turnOffSpacePreview(); // asked under a preview
     // Another program's preview (WinShunSearch.exe --preview, GitHub #669):
@@ -646,6 +655,7 @@ private:
     void recheckHotkeys(const QString& when, bool recordAlways); // registered again after a sleep (GitHub #736)
     void dropPieForSelection(); // the drop pie's own shortcut
     void applyDialogs(); // Ctrl+G, the bar and going by themselves in file dialogs
+    void dropDialogBar();
     void applyFolderMenu(); // the menu on a double click in File Explorer (GitHub #22)
     void applyFolderMenuHotkey(); // ... and on its hotkey, anywhere (GitHub #25)
     void applyPastePlainHotkey(); // 粘贴为纯文本 anywhere (GitHub #408)
@@ -696,6 +706,7 @@ private:
     // (Settings::chooseDefaultIndexFolders), and saved.
     void takeDefaultIndexFolders();
     void refreshFolderStatuses(); // the chosen folders' cards in the settings window
+    void refreshIdleFolders(); // which of the folders chosen in 结果列表 the index does not hold
     // The launcher's notes about what lies outside the chosen folders (GitHub
     // #52): whether only they are indexed, which, and whether the note was closed.
     void tellLauncherFolders();
@@ -709,6 +720,8 @@ private:
     void applyAppearance(); // the chosen theme and language
     void applySearchShadow(); // 搜索框阴影 on the launcher (GitHub #412)
     QString trayTooltip() const;
+    bool trayBadge() const; // a newer Win顺, or plugin versions waiting for the user
+    void refreshTrayBadge(); // the tray icon's dot and its tooltip
     QString doubleCtrlName() const;
     void updateDoubleTapActions();
     bool invokePluginAction(QStringView encoded);
@@ -1304,6 +1317,7 @@ private:
     QString m_pluginRecoveryMessage;
     bool m_pluginRecoveryBusy = false;
     int m_pluginsUpdatedAtStart = 0; // what PluginUpdates::prepare put in place, for the "updated" notice
+    bool m_trayBadge = false; // the dot as last logged (refreshTrayBadge)
     QString m_renderer; // the one in use; changing it takes a restart
     QString m_language; // resolved: zh or en
     QTranslator m_translator; // English; the source strings are Chinese
@@ -1323,6 +1337,7 @@ private:
     bool m_darkFrame = false;
     bool m_diagnosticsExporting = false;
     std::jthread m_diagnosticsExport; // joined before the app's objects are destroyed
+    std::jthread m_fontListing; // uifont::listEveryFont, a minute after the start
 };
 
 } // namespace ws

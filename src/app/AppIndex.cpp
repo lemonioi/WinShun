@@ -25,6 +25,7 @@
 #include "ServiceVolumeAccess.h"
 #include "SettingsEditor.h"
 #include "SystemCatalog.h"
+#include "PathText.h"
 #include "Unc.h"
 #include "UpdatePackage.h"
 #include "WebDav.h"
@@ -229,10 +230,9 @@ void App::signInToServer(const QString& path, unsigned long error, const QString
             if (result != NO_ERROR)
                 return;
             // Every share on the server is worth trying again now.
-            const std::wstring_view host = unc::host(path.toStdWString());
+            const std::wstring signedIn = path.toStdWString();
             for (const ShareIndexer::Status& s : m_index->shares().statuses()) {
-                if (s.state == ShareIndexer::State::Problem && unc::host(s.path).size() == host.size()
-                    && ::_wcsnicmp(unc::host(s.path).data(), host.data(), host.size()) == 0)
+                if (s.state == ShareIndexer::State::Problem && unc::sameHost(s.path, signedIn))
                     m_index->shares().verifyNow(s.path);
             }
         });
@@ -681,6 +681,35 @@ void App::refreshFolderStatuses()
 {
     if (m_settingsEditor)
         m_settingsEditor->setFolderStatuses(m_index->folderStatuses());
+    refreshIdleFolders();
+}
+
+// Which of 优先显示的文件夹, and of those 最近修改 is listed from, the index does
+// not hold, for the settings to say: such a one does nothing. Not known while
+// the index is being read or made.
+void App::refreshIdleFolders()
+{
+    if (!m_settingsEditor)
+        return;
+    QStringList preferred;
+    QStringList newest;
+    if (!(m_settings.preferredFolders.isEmpty() && m_settings.newestFolders.isEmpty())
+        && m_index->state() == IndexService::State::Ready) {
+        const auto index = m_index->index();
+        const auto lock = index->tryReadLock(); // never wait for a writer on the GUI thread
+        if (!lock.owns_lock())
+            return;
+        const auto held = [&index](const QString& folder) {
+            std::wstring path = pathtext::pathFromText(folder).toStdWString();
+            if (const std::wstring share = path.size() >= 2 && path[1] == L':' ? unc::fromMappedDrive(path.substr(0, 2)) : std::wstring();
+                !share.empty())
+                path.replace(0, 2, share); // as the search takes it (GitHub #141)
+            return index->findPath(path) != kNoEntry;
+        };
+        std::ranges::remove_copy_if(m_settings.preferredFolders, std::back_inserter(preferred), held);
+        std::ranges::remove_copy_if(m_settings.newestFolders, std::back_inserter(newest), held);
+    }
+    m_settingsEditor->setIdleFolders(preferred, newest);
 }
 
 QString App::serviceProblem(ntfs::ServiceState state) const

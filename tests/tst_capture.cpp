@@ -124,6 +124,16 @@ struct Rig {
     }
 };
 
+// A kind's place among the tools (AnnotationModel::setTool).
+int toolOf(annot::Kind kind)
+{
+    for (qsizetype i = 0; i < annot::tools().size(); ++i) {
+        if (annot::tools()[i].kind == kind)
+            return int(i);
+    }
+    return -1;
+}
+
 } // namespace
 
 class TestCapture : public QObject {
@@ -149,6 +159,14 @@ private slots:
         const QMetaEnum action = QMetaEnum::fromType<CaptureSession::Action>();
         QCOMPARE(action.keyToValue("Pin"), int(CaptureSession::Action::Pin));
         QCOMPARE(action.keyToValue("Ocr"), int(CaptureSession::Action::Ocr));
+    }
+
+    // Never one screen pixel thick (GitHub #592), and no bar at any scaling.
+    void selectionLineIsSeen()
+    {
+        for (const auto& [dpr, pixels] : {std::pair {1.0, 2}, std::pair {1.25, 2}, std::pair {1.5, 2}, std::pair {1.75, 3},
+                 std::pair {2.0, 3}, std::pair {3.0, 5}})
+            QCOMPARE(selectionLine(dpr), pixels);
     }
 
     void longCaptureFrameStaysOnScreen()
@@ -321,7 +339,7 @@ private slots:
         using Action = CaptureSession::Action;
         const QMetaEnum actions = QMetaEnum::fromType<Action>();
         const QList<Action> rounded {Action::Copy, Action::CopyPin, Action::Save, Action::SaveAs, Action::SavePrevious,
-            Action::SavePdf, Action::Pin, Action::Hang};
+            Action::SavePdf, Action::Pin, Action::Hang, Action::Collage};
         for (int i = 0; i < actions.keyCount(); ++i) {
             const auto action = static_cast<Action>(actions.value(i));
             QCOMPARE(CaptureSession::roundsPicture(action), rounded.contains(action));
@@ -664,6 +682,16 @@ private slots:
         QCOMPARE(ocrUpscale({1200, 200}, 1.0), 2000.0 / 1200); // no wider than the reader takes
         QCOMPARE(ocrUpscale({1700, 200}, 1.0), 1.0); // under a quarter more: not worth it
         QCOMPARE(ocrUpscale({}, 1.0), 1.0);
+    }
+
+    void placeOverPutsThePictureWhereItWas()
+    {
+        const QRect area(0, 0, 1000, 800);
+        const QSize box(620, 300);
+        QCOMPARE(placeOver({100, 200, 596, 80}, box, {12, 60}, area), QPoint(88, 140));
+        QCOMPARE(placeOver({100, 20, 596, 80}, box, {12, 60}, area), QPoint(88, 0)); // no room for the bar over it
+        QCOMPARE(placeOver({390, 700, 596, 80}, box, {12, 60}, area), QPoint(378, 500)); // nor for the words under it
+        QCOMPARE(placeOver({-1900, 200, 596, 80}, box, {12, 60}, {-1920, 0, 1920, 1080}), QPoint(-1912, 140)); // a screen at the left
     }
 
     void placeBesideTriesEachSide()
@@ -1341,13 +1369,6 @@ private slots:
     void magnifierGivesWayToTheAnnotations()
     {
         using annot::Kind;
-        const auto toolOf = [](Kind kind) {
-            for (qsizetype i = 0; i < annot::tools().size(); ++i) {
-                if (annot::tools()[i].kind == kind)
-                    return int(i);
-            }
-            return -1;
-        };
         Rig rig;
         rig.begin();
         rig.drag({100, 100}, {499, 399});
@@ -2244,15 +2265,16 @@ private slots:
     void aNewSelectionHasNoToolByDefault()
     {
         Rig rig;
-        rig.session.setLastTool(u"arrow"_s);
+        rig.session.setLastTools({u"arrow"_s, u"bogus"_s, u"rect"_s, u"arrow"_s});
+        QCOMPARE(rig.session.lastTools(), (QStringList {u"arrow"_s, u"rect"_s}));
         rig.begin();
         rig.drag({100, 100}, {499, 399});
         QCOMPARE(rig.session.annotation()->tool(), -1);
-        // The tool last in hand is kept all the same, for the day the switch goes on.
+        // The tool last in hand is kept all the same, for the day the switch goes on, the ones before after it (#790).
         rig.session.key(Qt::Key_E, Qt::NoModifier);
-        QCOMPARE(rig.session.lastTool(), u"ellipse"_s);
+        QCOMPARE(rig.session.lastTools(), (QStringList {u"ellipse"_s, u"arrow"_s, u"rect"_s}));
         rig.session.key(Qt::Key_E, Qt::NoModifier);
-        QCOMPARE(rig.session.lastTool(), u"ellipse"_s);
+        QCOMPARE(rig.session.lastTools().value(0), u"ellipse"_s);
     }
 
     void keepToolPutsTheLastToolInHand()
@@ -2263,7 +2285,7 @@ private slots:
         };
         Rig rig;
         rig.session.setKeepTool(true);
-        rig.session.setLastTool(u"arrow"_s);
+        rig.session.setLastTools({u"arrow"_s});
         rig.begin();
         QSignalSpy finished(&rig.session, &CaptureSession::finished);
         rig.drag({100, 100}, {499, 399});
@@ -2277,7 +2299,7 @@ private slots:
         rig.session.key(Qt::Key_Escape, Qt::NoModifier);
         QCOMPARE(kindOn(rig), QString());
         QCOMPARE(finished.count(), 0);
-        QCOMPARE(rig.session.lastTool(), u"arrow"_s);
+        QCOMPARE(rig.session.lastTools().value(0), u"arrow"_s);
     }
 
     // The tool nobody took up, nothing drawn with it: a bare selection still, one Esc leaves (#580).
@@ -2285,7 +2307,7 @@ private slots:
     {
         Rig rig;
         rig.session.setKeepTool(true);
-        rig.session.setLastTool(u"pen"_s);
+        rig.session.setLastTools({u"pen"_s});
         rig.begin();
         QSignalSpy finished(&rig.session, &CaptureSession::finished);
         rig.drag({100, 100}, {499, 399});
@@ -2301,7 +2323,7 @@ private slots:
     {
         Rig rig;
         rig.session.setKeepTool(true);
-        rig.session.setLastTool(u"rect"_s);
+        rig.session.setLastTools({u"rect"_s});
         rig.begin();
         rig.drag({100, 100}, {499, 399});
         QVERIFY(rig.session.annotation()->tool() >= 0);
@@ -2317,9 +2339,9 @@ private slots:
         QVERIFY(!rig.session.hasSelection());
         rig.drag({200, 200}, {599, 499});
         QCOMPARE(rig.session.annotation()->tool(), -1);
-        QCOMPARE(rig.session.lastTool(), u"rect"_s);
+        QCOMPARE(rig.session.lastTools().value(0), u"rect"_s);
         rig.session.key(Qt::Key_E, Qt::NoModifier);
-        QCOMPARE(rig.session.lastTool(), u"ellipse"_s);
+        QCOMPARE(rig.session.lastTools().value(0), u"ellipse"_s);
         // The next capture.
         rig.session.end();
         rig.begin();
@@ -2795,13 +2817,18 @@ private slots:
         (b == Qt::MiddleButton ? actions.middle : b == Qt::BackButton ? actions.back : b == Qt::ForwardButton ? actions.forward : actions.right) = name;
         rig.session.setMouseActions(actions);
         QSignalSpy finished(&rig.session, &CaptureSession::finished);
-        rig.session.pointerPress(0, {50, 50}, b); // no selection yet: the right button steps back, the others nothing
+        // No selection yet: the right button steps back, out of the capture; the
+        // others take what the pointer frames, as Enter does (here the monitor).
+        rig.session.pointerMove(0, {50, 50});
+        rig.session.pointerPress(0, {50, 50}, b);
         rig.session.pointerRelease(0, {50, 50}, b);
-        QCOMPARE(finished.count(), b == Qt::RightButton ? 1 : 0);
-        if (b == Qt::RightButton) { // the capture ended; start again
-            rig.begin();
-            finished.clear();
-        }
+        QCOMPARE(finished.count(), 1);
+        const auto before = b == Qt::RightButton ? CaptureSession::Action::Cancel : CaptureSession::Action(action);
+        QCOMPARE(finished[0][0].value<CaptureSession::Action>(), before);
+        if (before != CaptureSession::Action::Cancel)
+            QCOMPARE(finished[0][2].toRect(), QRect(0, 0, 1000, 800));
+        rig.begin(); // start again
+        finished.clear();
         rig.drag({100, 100}, {299, 299});
         rig.session.pointerPress(0, {150, 150}, b);
         QCOMPARE(finished.count(), 0); // it acts when the same button is let go of on the capture
@@ -3046,6 +3073,51 @@ private slots:
         rig.session.pointerRelease(0, {150, 150}, Qt::BackButton);
         QCOMPARE(finished.count(), 1);
         QCOMPARE(finished[0][0].value<CaptureSession::Action>(), CaptureSession::Action::Save);
+    }
+
+    // Over a window it frames, before any selection, Enter takes that window:
+    // so do the middle and side buttons. A middle button set to 复制并贴图 did
+    // nothing there. The right button still leaves; a quick capture (pin,
+    // copy...) has its own action on the left button's release, no others.
+    void beforeASelectionTheButtonsTakeTheFramedWindow()
+    {
+        using A = CaptureSession::Action;
+        for (Qt::MouseButton b : {Qt::MiddleButton, Qt::BackButton, Qt::ForwardButton, Qt::RightButton}) {
+            Rig rig;
+            rig.tops = {QRect(200, 150, 400, 300)};
+            rig.begin();
+            CaptureSession::MouseActions actions;
+            actions.middle = actions.back = actions.forward = actions.right = u"copypin"_s;
+            rig.session.setMouseActions(actions);
+            QSignalSpy finished(&rig.session, &CaptureSession::finished);
+            rig.session.pointerMove(0, {300, 250});
+            QVERIFY(!rig.session.hasSelection());
+            rig.session.pointerPress(0, {300, 250}, b);
+            if (b == Qt::RightButton) {
+                QCOMPARE(finished.count(), 1);
+                QCOMPARE(finished[0][0].value<A>(), A::Cancel);
+                continue;
+            }
+            QCOMPARE(finished.count(), 0); // on the release, as on a selection
+            rig.session.pointerRelease(0, {300, 250}, b);
+            QCOMPARE(finished.count(), 1);
+            QCOMPARE(finished[0][0].value<A>(), A::CopyPin);
+            QCOMPARE(finished[0][2].toRect(), QRect(200, 150, 400, 300));
+        }
+        {
+            Rig rig;
+            rig.tops = {QRect(200, 150, 400, 300)};
+            rig.session.setQuickMode(CaptureSession::QuickMode::Pin);
+            rig.begin();
+            CaptureSession::MouseActions actions;
+            actions.middle = u"copypin"_s;
+            rig.session.setMouseActions(actions);
+            QSignalSpy finished(&rig.session, &CaptureSession::finished);
+            rig.session.pointerMove(0, {300, 250});
+            rig.session.pointerPress(0, {300, 250}, Qt::MiddleButton);
+            rig.session.pointerRelease(0, {300, 250}, Qt::MiddleButton);
+            QCOMPARE(finished.count(), 0);
+        }
     }
 
     // ---- stage 7 -----------------------------------------------------------------------------

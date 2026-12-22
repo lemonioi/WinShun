@@ -21,8 +21,9 @@ Window {
     readonly property real sx: screenModel.scaleX
     readonly property real sy: screenModel.scaleY
     readonly property real dpr: screenModel.dpr
-    // Lines one logical pixel thick, as a whole number of screen pixels.
-    readonly property int line: Math.max(1, Math.round(dpr))
+    // The line round what is chosen, in whole screen pixels: the same one a
+    // long screenshot and a recording have.
+    readonly property int line: session.frameLine(dpr, session.frameWeight)
     readonly property rect selection: screenModel.selection
     readonly property bool selectedHere: selection.width > 0
     readonly property bool hoverMotionOn: SystemTheme.animations && session.hoverAnimation !== "off"
@@ -44,6 +45,27 @@ Window {
 
     function px(v) { return v * sx }
     function py(v) { return v * sy }
+
+    // The pointer on the toolbar, the style panel or the size box: with Shift
+    // held they step aside for the element under them (#776).
+    component OverTools: HoverHandler {
+        onPointChanged: if (hovered) overlay.session.mouseOverTools(overlay.screenModel.index, point.scenePosition.x, point.scenePosition.y)
+    }
+    Connections {
+        target: overlay.session
+        function onToolsAsideChanged() {
+            if (overlay.session.toolsAside) {
+                keys.forceActiveFocus() // not left on a button that is gone: Shift's release brings them back
+                return
+            }
+            // Back under the pointer: it is on them now, not on the picture (the magnifier would lie over them).
+            const at = Qt.point(overlay.px(overlay.screenModel.cursor.x), overlay.py(overlay.screenModel.cursor.y))
+            const within = (r) => at.x >= r.x && at.x < r.x + r.width && at.y >= r.y && at.y < r.y + r.height
+            if (overlay.screenModel.cursorHere && ((toolbar.visible && toolbar.visibleRects.some(within))
+                                                   || (sizeLabel.visible && within(sizeLabel))))
+                overlay.session.mouseLeft(overlay.screenModel.index)
+        }
+    }
 
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
     color: "black"
@@ -159,7 +181,7 @@ Window {
     Item { // the selection's frame, just outside it, and its eight handles
         id: frame
 
-        readonly property int handle: Math.round(7 * overlay.dpr) | 1 // odd: centred on the edge line
+        readonly property int handle: overlay.session.frameHandle(overlay.dpr, overlay.session.frameWeight) // odd: centred on the edge line
 
         visible: overlay.selectedHere
         x: overlay.px(overlay.selection.x)
@@ -336,8 +358,11 @@ Window {
         readonly property AnnotateStylePanel panel: stylePanelLoader.item as AnnotateStylePanel
         readonly property AnnotateSmartHint smartHint: smartHintLoader.item as AnnotateSmartHint
         // A drawing, moving or reshaping gesture reaching the rows in view
-        // (3.5): the toolbar fades out of the way until it ends.
+        // (3.5): the toolbar fades out of the way until it ends. For an
+        // element to add under it too (CaptureSession.toolsAside).
         readonly property bool stepAside: {
+            if (overlay.session.toolsAside)
+                return true
             const m = overlay.annotation
             if (!m || !m.gestureActive)
                 return false
@@ -406,6 +431,16 @@ Window {
             blockRect: toolbar.visibleRows
             opensDown: toolbar.side === "below"
             atEnd: toolbar.atEnd
+            property bool hadSecond: false
+            Component.onCompleted: hadSecond = secondShown
+            onSecondShownChanged: {
+                if (toolbar.manuallyPlaced && toolbar.manualSide !== "below" && hadSecond !== secondShown) {
+                    const delta = secondRowExtent
+                    toolbar.manualPosition = Qt.point(toolbar.manualPosition.x,
+                        toolbar.bounded(toolbar.manualPosition.y + (secondShown ? -delta : delta), overlay.height, toolbar.height))
+                }
+                hadSecond = secondShown
+            }
             onKeyForwarded: (event) => keys.handleKey(event)
             onKeyReleased: (event) => keys.handleRelease(event)
             onMoveStarted: {
@@ -413,6 +448,8 @@ Window {
                 toolbar.beginMove()
             }
             onMoveBy: (dx, dy) => toolbar.moveBy(dx, dy)
+
+            OverTools { enabled: !bar.keysOpen && !bar.dragging }
         }
 
         Loader { // 智能打码's offer, loaded only when smart redact finds items
@@ -424,6 +461,8 @@ Window {
                 visible: !toolbar.panelShown && found > 0
                 x: toolbar.rowX(width)
                 y: toolbar.panelY + Math.round((toolbar.panelHeight - height) / 2 * overlay.dpr) / overlay.dpr
+
+                OverTools {}
             }
         }
 
@@ -437,9 +476,12 @@ Window {
                 x: toolbar.rowX(width)
                 y: toolbar.panelY
                 height: toolbar.panelHeight
+                room: overlay.width - 8
                 annot: overlay.annotation
                 dpr: overlay.dpr
                 direction: toolbar.side === "below" ? 1 : -1
+
+                OverTools {}
             }
         }
     }
@@ -457,6 +499,12 @@ Window {
         areaWidth: overlay.width
         areaHeight: overlay.height
         avoid: toolbar.visible ? Qt.rect(toolbar.x, toolbar.y, toolbar.width, toolbar.height) : Qt.rect(0, 0, 0, 0)
+        opacity: overlay.session.toolsAside ? 0 : 1
+        enabled: !overlay.session.toolsAside
+
+        Behavior on opacity { NumberAnimation { duration: 100 } }
+
+        OverTools {}
     }
 
     Rectangle { // the magnifier: the pixels round the cursor, where it is, its colour

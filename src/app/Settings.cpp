@@ -1,6 +1,7 @@
 #include "Settings.h"
 #include "AppCatalog.h"
 #include "DoubleTapAction.h"
+#include "HeldFile.h"
 #include "TrayAction.h"
 #include "UiSize.h"
 #include "WebSearchConfig.h"
@@ -675,17 +676,18 @@ std::vector<Settings::KnownFolder> Settings::knownFolders()
     struct Known {
         const KNOWNFOLDERID* id;
         const char* name;
+        KnownFolder::Id which = KnownFolder::Other;
     };
     static const Known kKnown[] {
-        {&FOLDERID_Desktop, QT_TRANSLATE_NOOP("ws::Settings", "桌面")},
+        {&FOLDERID_Desktop, QT_TRANSLATE_NOOP("ws::Settings", "桌面"), KnownFolder::Desktop},
         {&FOLDERID_Documents, QT_TRANSLATE_NOOP("ws::Settings", "文档")},
-        {&FOLDERID_Downloads, QT_TRANSLATE_NOOP("ws::Settings", "下载")},
+        {&FOLDERID_Downloads, QT_TRANSLATE_NOOP("ws::Settings", "下载"), KnownFolder::Downloads},
         {&FOLDERID_Pictures, QT_TRANSLATE_NOOP("ws::Settings", "图片")},
         {&FOLDERID_Videos, QT_TRANSLATE_NOOP("ws::Settings", "视频")},
         {&FOLDERID_Music, QT_TRANSLATE_NOOP("ws::Settings", "音乐")},
     };
     std::vector<KnownFolder> known;
-    const auto add = [&known](const QString& name, QString path) {
+    const auto add = [&known](const QString& name, QString path, KnownFolder::Id id = KnownFolder::Other) {
         path = QDir::toNativeSeparators(path.trimmed());
         while (path.size() > 3 && path.endsWith(u'\\'))
             path.chop(1);
@@ -698,13 +700,13 @@ std::vector<Settings::KnownFolder> Settings::knownFolders()
             if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY))
                 return;
         }
-        known.push_back({name.isEmpty() ? path : name, path, network});
+        known.push_back({name.isEmpty() ? path : name, path, network, id});
     };
     for (const Known& k : kKnown) {
         PWSTR folder = nullptr;
         // Not checked by Windows: that looks on the server for a folder redirected there.
         if (SUCCEEDED(::SHGetKnownFolderPath(*k.id, KF_FLAG_DONT_VERIFY, nullptr, &folder)))
-            add(QCoreApplication::translate("ws::Settings", k.name), QString::fromWCharArray(folder));
+            add(QCoreApplication::translate("ws::Settings", k.name), QString::fromWCharArray(folder), k.which);
         ::CoTaskMemFree(folder);
     }
     // OneDrive's roots, personal and work, named as they are ("OneDrive - Contoso").
@@ -716,6 +718,15 @@ std::vector<Settings::KnownFolder> Settings::knownFolders()
         }
     }
     return known;
+}
+
+QString Settings::localDocuments()
+{
+    PWSTR folder = nullptr;
+    const HRESULT got = ::SHGetKnownFolderPath(FOLDERID_Documents, KF_FLAG_DONT_VERIFY, nullptr, &folder);
+    const QString path = SUCCEEDED(got) ? QString::fromWCharArray(folder) : QString();
+    ::CoTaskMemFree(folder);
+    return isNetworkPath(path) ? QString() : path;
 }
 
 QStringList Settings::defaultIndexFolders()
@@ -1061,6 +1072,8 @@ Settings Settings::defaults()
 
 bool Settings::hasClipboardSettings()
 {
+    if (fileHeld(QDir::toNativeSeparators(filePath()).toStdWString(), std::chrono::seconds(3)))
+        return true; // not known yet: nothing to tell of as new
     QSettings s(QSettings::IniFormat, QSettings::UserScope, u"WinShun"_s, u"WinShun"_s);
     return s.contains(u"Clipboard/Enabled"_s);
 }
@@ -1096,8 +1109,18 @@ bool Settings::fileHotkeyTaken(const QString& key, int except) const
 void Settings::load()
 {
     ini::flush(filePath(), std::chrono::seconds(3)); // what save() asked for, read back
+    const bool held = fileHeld(QDir::toNativeSeparators(filePath()).toStdWString(), std::chrono::seconds(3));
     QSettings s(QSettings::IniFormat, QSettings::UserScope, u"WinShun"_s, u"WinShun"_s);
     const Settings d = defaults();
+    if (held || s.status() == QSettings::AccessError) {
+        // Not one key asked of it: those missing are written back with their
+        // defaults (readOrDefault), and all of them are missing now.
+        qWarning("WinShun: another program holds the settings file, not read yet; nothing is saved over it");
+        *this = d;
+        unread = true;
+        return;
+    }
+    unread = false;
     // Before anything below writes to it: nothing in it, a new install.
     const bool firstRun = s.allKeys().isEmpty();
     onboardingComplete = readOrDefault(s, u"Setup/Completed"_s, !firstRun);
@@ -1274,6 +1297,8 @@ void Settings::load()
         : d.preferredTypes;
     if (preferredTypes == d.preferredTypes)
         s.remove(kPreferredTypesKey); // as the first build with it wrote it
+    preferredFolders = readOrDefault(s, u"Results/PreferredFolders"_s, d.preferredFolders);
+    newestFolders = readOrDefault(s, u"Results/NewestFolders"_s, d.newestFolders);
     showModified = readOrDefault(s, u"Results/ShowModified"_s, d.showModified);
     showModifiedTime = readOrDefault(s, u"Results/ShowModifiedTime"_s, d.showModifiedTime);
     showFileSize = readOrDefault(s, u"Results/ShowFileSize"_s, d.showFileSize);
@@ -1328,6 +1353,7 @@ void Settings::load()
     reopenWhereLeft = readOrDefault(s, u"Launcher/ReopenWhereLeft"_s, d.reopenWhereLeft);
     pinnedOnTop = readOrDefault(s, u"Launcher/PinnedOnTop"_s, d.pinnedOnTop);
     keepPinned = readOrDefault(s, u"Launcher/KeepPinned"_s, d.keepPinned);
+    pinnedCloses = readOrDefault(s, u"Launcher/PinnedCloses"_s, d.pinnedCloses);
     englishOnOpen = readOrDefault(s, u"Launcher/EnglishOnOpen"_s, d.englishOnOpen);
     clipboardFillSeconds = std::clamp(readOrDefault(s, u"Launcher/ClipboardFill"_s, d.clipboardFillSeconds), 0, 60);
     numberKeys = readOrDefault(s, u"Results/NumberKeys"_s, d.numberKeys).trimmed().toLower();
@@ -1432,6 +1458,10 @@ void Settings::load()
     uiStyle = readOrDefault(s, u"Appearance/UiStyle"_s, d.uiStyle).trimmed().toLower();
     if (uiStyle != u"brand" && uiStyle != u"tactile" && uiStyle != u"liquid")
         uiStyle = d.uiStyle;
+    const QString rawSeasonal = readOrDefault(s, u"Appearance/SeasonalTheme"_s, d.seasonalTheme).trimmed().toLower();
+    seasonalTheme = rawSeasonal == u"off" ? u"off"_s : u"auto"_s;
+    seasonalFullTheme = readOrDefault(s, u"Appearance/SeasonalFullTheme"_s, d.seasonalFullTheme);
+    seasonalPrompted = readOrDefault(s, u"Appearance/SeasonalPrompted"_s, d.seasonalPrompted).trimmed().toLower();
     if (transparency == u"false" || transparency == u"true") {
         transparency = transparency == u"false" ? u"off"_s : d.transparency;
         s.setValue(u"Appearance/Transparency"_s, transparency);
@@ -1565,6 +1595,7 @@ void Settings::load()
     if (clipboardMissingFiles != u"hide" && clipboardMissingFiles != u"clean")
         clipboardMissingFiles = d.clipboardMissingFiles;
     clipboardImages = readOrDefault(s, u"Clipboard/Images"_s, d.clipboardImages);
+    clipboardPrivateWindows = readOrDefault(s, u"Clipboard/PrivateWindows"_s, d.clipboardPrivateWindows);
     clipboardCopySound = readOrDefault(s, u"Clipboard/CopySound"_s, d.clipboardCopySound);
     // Clipboard/Images used to gate Win顺 screenshots too; an upgrade with it off keeps them off.
     const QString screenshotDefault = clipboardImages ? d.clipboardScreenshots : u"off"_s;
@@ -1638,6 +1669,7 @@ void Settings::load()
     }
 
     taskbarWinS = readOrDefault(s, u"Taskbar/WinS"_s, d.taskbarWinS);
+    winShiftS = readOrDefault(s, u"Taskbar/WinShiftS"_s, d.winShiftS);
     taskbarStartTyping = readOrDefault(s, u"Taskbar/StartMenuTyping"_s, d.taskbarStartTyping);
     taskbarSearchBox = readOrDefault(s, u"Taskbar/SearchBox"_s, d.taskbarSearchBox);
     taskbarSearchBoxStyle = readOrDefault(s, u"Taskbar/SearchBoxStyle"_s, d.taskbarSearchBoxStyle).trimmed().toLower();
@@ -1773,12 +1805,14 @@ void Settings::load()
 
 void Settings::save() const
 {
+    if (unread)
+        return;
     ini::write(filePath(), [settings = *this](QSettings& s) { settings.writeTo(s); });
 }
 
 bool Settings::saveChecked() const
 {
-    return ini::writeAndWait(filePath(), [settings = *this](QSettings& s) { settings.writeTo(s); }, std::chrono::seconds(3));
+    return !unread && ini::writeAndWait(filePath(), [settings = *this](QSettings& s) { settings.writeTo(s); }, std::chrono::seconds(3));
 }
 
 // On the writer thread (ini::write), with a copy of the settings.
@@ -1881,6 +1915,8 @@ void Settings::writeTo(QSettings& s) const
         s.remove(kPreferredTypesKey);
     else
         s.setValue(kPreferredTypesKey, preferredTypes);
+    s.setValue(u"Results/PreferredFolders"_s, preferredFolders);
+    s.setValue(u"Results/NewestFolders"_s, newestFolders);
     s.setValue(u"Results/ShowModified"_s, showModified);
     s.setValue(u"Results/ShowModifiedTime"_s, showModifiedTime);
     s.setValue(u"Results/ShowFileSize"_s, showFileSize);
@@ -1922,6 +1958,7 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Launcher/ReopenWhereLeft"_s, reopenWhereLeft);
     s.setValue(u"Launcher/PinnedOnTop"_s, pinnedOnTop);
     s.setValue(u"Launcher/KeepPinned"_s, keepPinned);
+    s.setValue(u"Launcher/PinnedCloses"_s, pinnedCloses);
     s.setValue(u"Launcher/EnglishOnOpen"_s, englishOnOpen);
     s.setValue(u"Launcher/ClipboardFill"_s, clipboardFillSeconds);
     s.setValue(u"Results/NumberKeys"_s, numberKeys);
@@ -2036,6 +2073,7 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Clipboard/MaxDays"_s, clipboardMaxDays);
     s.setValue(u"Clipboard/MissingFiles"_s, clipboardMissingFiles);
     s.setValue(u"Clipboard/Images"_s, clipboardImages);
+    s.setValue(u"Clipboard/PrivateWindows"_s, clipboardPrivateWindows);
     s.setValue(u"Clipboard/CopySound"_s, clipboardCopySound);
     s.setValue(u"Clipboard/Screenshots"_s, clipboardScreenshots);
     s.setValue(u"Clipboard/ClickAction"_s, clipboardClickAction);
@@ -2075,6 +2113,7 @@ void Settings::writeTo(QSettings& s) const
             s.setValue(name, clipboardKeys.portable(a.action));
     }
     s.setValue(u"Taskbar/WinS"_s, taskbarWinS);
+    s.setValue(u"Taskbar/WinShiftS"_s, winShiftS);
     s.setValue(u"Taskbar/StartMenuTyping"_s, taskbarStartTyping);
     s.setValue(u"Taskbar/SearchBox"_s, taskbarSearchBox);
     s.setValue(u"Taskbar/SearchBoxStyle"_s, taskbarSearchBoxStyle);

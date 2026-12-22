@@ -15,6 +15,7 @@ QtObject {
     // editor has a use of its own for it (pinEditFinishes; the default E is the ellipse).
     property bool pin: false
     property bool hangable: false // the 晾衣绳 is on: its key is in the list
+    property bool collageable: true // 加入拼图 can be done here (#802): its key is in the list
     property string pinEditKey: ""
     property bool pinEditFinishes: false
     // Original file name when editing a local image file (#427).
@@ -36,6 +37,7 @@ QtObject {
         "Ctrl+Z", qsTranslate("AnnotateToolbar", "撤销"),
         "Ctrl+Y、Ctrl+Shift+Z", qsTranslate("AnnotateToolbar", "重做"),
         "Delete、Backspace", qsTranslate("AnnotateToolbar", "删除选中的对象"),
+        qsTranslate("AnnotateToolbar", "Shift+点击、拖空白处"), qsTranslate("AnnotateToolbar", "多选；Ctrl+A 全选，Ctrl+D 复制一份"),
         "[  ]", qsTranslate("AnnotateToolbar", "调节粗细、字号、格子大小或模糊强度"),
         "Shift+B", qsTranslate("AnnotateToolbar", "智能打码：自动找出手机号、证件号、卡号、邮箱、密钥，一次全部打码"),
         "Ctrl+[  Ctrl+]", qsTranslate("AnnotateToolbar", "下移一层 / 上移一层，加 Shift 到底 / 到顶"),
@@ -43,6 +45,7 @@ QtObject {
         qsTranslate("AnnotateToolbar", "画的时候按住 Shift"), qsTranslate("AnnotateToolbar", "正方形、正圆；线和箭头吸附 15°；画笔、荧光笔画直线"),
         qsTranslate("AnnotateToolbar", "画线、箭头时按住 Ctrl"), qsTranslate("AnnotateToolbar", "端点吸到附近线条的端点或拐点上，把线接起来"),
         qsTr("画标注 / 调大小时按住空格"), qsTr("矩形、椭圆、箭头、直线、打码、聚光灯、序号、拖控制柄、裁剪或框选时保持大小跟着鼠标走，松开继续拉"),
+        qsTr("画框、拖动标注时按住 Alt"), qsTr("不自动对齐（平时靠近别的标注，会对齐它的边和中线，或变得一样大）"),
         qsTranslate("AnnotateToolbar", "双击"), qsTranslate("AnnotateToolbar", "文字：改文字；序号：改号，序号旁的字：改字"),
         "Ctrl+Enter、Esc", qsTranslate("AnnotateToolbar", "写完文字（Enter 换行；序号旁的字 Enter 就写完）"),
         "Ctrl+C、Enter", pin ? qsTr("完成：贴图换成改好的图") : qsTranslate("AnnotateToolbar", "复制")
@@ -54,7 +57,9 @@ QtObject {
                                                           : qsTranslate("AnnotateToolbar", "另存为：选择保存位置")] : [],
              annot && annot.pinKeyText.length > 0 ? [annot.pinKeyText, qsTranslate("AnnotateToolbar", "贴图")] : [],
              hangable && annot && annot.hangKeyText.length > 0
-                 ? [annot.hangKeyText, qsTranslate("AnnotateToolbar", "挂到晾衣绳：挂在屏幕顶部，不改剪贴板")] : [])
+                 ? [annot.hangKeyText, qsTranslate("AnnotateToolbar", "挂到晾衣绳：挂在屏幕顶部，不改剪贴板")] : [],
+             collageable && annot && annot.collageKeyText.length > 0
+                 ? [annot.collageKeyText, qsTranslate("AnnotateToolbar", "加入拼图：和别的截图、贴图排成一张，不改剪贴板")] : [])
     readonly property var overlayRows: [
         "WASD", qsTranslate("AnnotateToolbar", "微调鼠标光标，每次 1 个物理像素；按住左键拖选区、拖手柄或画标注时也有效"),
         "Shift+WASD", qsTranslate("AnnotateToolbar", "微调鼠标光标，每次 10 个物理像素"),
@@ -86,7 +91,6 @@ QtObject {
               qsTr("右键"), qsTr("和 Esc 一样退一步，只是选好的区域先退回重新框选")])
     readonly property var editorRows: [
         qsTranslate("AnnotateToolbar", "方向键"), qsTranslate("AnnotateToolbar", "挪动选中的对象，按住 Shift 一次 10 像素；没有选中时滚动图片"),
-        qsTranslate("AnnotateToolbar", "Shift+点击、拖空白处"), qsTranslate("AnnotateToolbar", "多选；Ctrl+A 全选，Ctrl+D 复制一份"),
         "I", qsTranslate("AnnotateToolbar", "吸管：点图上的一点，取它的颜色"),
         qsTranslate("AnnotateToolbar", "拖图片的边"), qsTranslate("AnnotateToolbar", "裁剪（没有工具时；有工具时从图外拖）"),
         qsTranslate("AnnotateToolbar", "滚轮"), qsTranslate("AnnotateToolbar", "上下滚动，Shift 左右；Alt+滚轮改粗细"),
@@ -95,7 +99,8 @@ QtObject {
         qsTranslate("AnnotateToolbar", "空格 + 拖动，或中键拖动"), qsTranslate("AnnotateToolbar", "平移"),
         qsTranslate("AnnotateToolbar", "Esc"), pin ? qsTr("写完文字；否则关闭编辑，贴图保持原样")
                                                    : qsTranslate("AnnotateToolbar", "写完文字；有改动时放弃全部（Ctrl+Z 恢复）；没有改动时关闭")
-    ].concat(pin && pinEditKey.length > 0
+    ].concat(pin ? [qsTr("拖工具条旁的空白处"), qsTr("挪动正在编辑的贴图")] : [],
+             pin && pinEditKey.length > 0
                  ? [pinEditKey, pinEditFinishes ? qsTr("贴图的编辑键：再按一次也是完成")
                                                 : qsTr("贴图的编辑键：在这里和截图时一样选工具，完成按 Enter")] : [])
     readonly property var rows: commonRows.concat(editor ? editorRows : overlayRows)

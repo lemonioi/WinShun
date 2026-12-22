@@ -1,4 +1,5 @@
 #include "Clothesline.h"
+#include "FileHold.h"
 
 #include <QDir>
 #include <QFile>
@@ -49,6 +50,70 @@ class ClotheslineTest : public QObject {
 
 private slots:
     // ---- the geometry ----
+
+    // Called from a side the row hangs there, inside the margins; many cards
+    // take the room there is and hang as they do about the middle.
+    void theRowHangsWhereItWasCalledFrom()
+    {
+        const double width = 1707;
+        const double lowest = line::kSideMargin + line::kThumbWidth / 2.0 + line::kInset;
+        QCOMPARE(line::centres(3, width).at(1), width / 2);
+        QCOMPARE(line::centres(3, width, 900).at(1), 900.0);
+        QCOMPARE(line::centres(3, width, width).last(), width - lowest);
+        QCOMPARE(line::centres(3, width, 0).first(), lowest);
+        QCOMPARE(line::centres(1, width, width), QList<double> {width - lowest});
+        QCOMPARE(line::centres(20, width, 0), line::centres(20, width));
+        QCOMPARE(line::centres(2, 100, 0), line::centres(2, 100)); // no room for one
+    }
+
+    // ---- off the middle of the edge: the hanger ----
+
+    void hangerComesDownOnlyWhenGoneTo_data()
+    {
+        QTest::addColumn<int>("x"); // where the pointer rested, on a monitor right of another
+        QTest::addColumn<double>("scale");
+        for (const double scale : {1.0, 1.5}) {
+            QTest::addRow("right corner %g", scale) << 4479 << scale;
+            QTest::addRow("left corner %g", scale) << 1920 << scale;
+            QTest::addRow("a tab %g", scale) << 2300 << scale;
+        }
+    }
+    void hangerComesDownOnlyWhenGoneTo()
+    {
+        QFETCH(int, x);
+        QFETCH(double, scale);
+        using Watch = line::HangerWatch;
+        const QRect monitor(1920, 0, 2560, 1440);
+        const QPoint from(x, 0);
+        QVERIFY(line::edgeBand(monitor, scale, false).contains(from));
+        QVERIFY(!line::restBand(monitor, scale, false).contains(from));
+        const QRect hanger = line::hangerRect(from, monitor, scale);
+        QVERIFY(monitor.contains(hanger));
+        QVERIFY(hanger.top() >= 40 * scale); // clear of a title bar
+        const QPoint below(x, hanger.center().y()); // straight down from there
+        Watch watch;
+        const auto shown = [&] { watch.show(from, hanger, monitor, scale, 0); };
+
+        shown();
+        QCOMPARE(watch.feed(from, false, 100), Watch::Now::Stay);
+        QCOMPARE(watch.feed(QPoint(x, hanger.top() / 2), false, 130), Watch::Now::Stay); // on its way
+        QCOMPARE(watch.feed(below, false, 160), Watch::Now::Stay);
+        QCOMPARE(watch.feed(below, false, 160 + Watch::kOnMs), Watch::Now::Down);
+        QVERIFY(!watch.showing());
+
+        shown(); // over it on the way to the page
+        QCOMPARE(watch.feed(below, false, 100), Watch::Now::Stay);
+        QCOMPARE(watch.feed(QPoint(x, 600), false, 160), Watch::Now::Stay);
+        QCOMPARE(watch.feed(QPoint(x, 700), false, 160 + Watch::kAwayMs), Watch::Now::Gone);
+
+        shown(); // the close button, or a tab, clicked
+        QCOMPARE(watch.feed(from, true, 60), Watch::Now::Gone);
+        QVERIFY(!watch.showing());
+
+        shown(); // resting on, for a tab's tip
+        QCOMPARE(watch.feed(from, false, Watch::kShownMs - 1), Watch::Now::Stay);
+        QCOMPARE(watch.feed(from, false, Watch::kShownMs), Watch::Now::Gone);
+    }
 
     // ---- a card held and moved ----
 
@@ -286,6 +351,26 @@ private slots:
         store.discard(item);
         QVERIFY(QFileInfo(item.file).isDir());
         QVERIFY(QFileInfo::exists(inside.fileName()));
+    }
+
+    // Held by another program as it is read: not an empty line, and nothing is hung over it.
+    void aHeldIndexIsNotAnEmptyLine()
+    {
+        QTemporaryDir temp;
+        line::Store store(temp.path());
+        store.load();
+        const line::Item a = hang(store, QSize(40, 30), kNoon);
+        QVERIFY(a.id != 0);
+        FileHold hold(temp.filePath(u"index.json"_s));
+        QVERIFY(hold.held());
+        line::Store unread(temp.path());
+        unread.load();
+        hold.let();
+        unread.add(unread.reserve(QSize(50, 20), false, kNoon + 1000));
+        line::Store again(temp.path());
+        again.load();
+        QVERIFY(again.find(a.id));
+        QCOMPARE(again.find(a.id)->file, a.file);
     }
 
     void anUnreadableIndexIsAnEmptyLine()

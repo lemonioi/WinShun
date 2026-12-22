@@ -97,6 +97,8 @@ struct InstalledBrowser {
     QString program;
 };
 std::vector<InstalledBrowser> installedBrowsers();
+// Whether a program file ("msedge.exe") is one of them. Reads the registry.
+bool isBrowser(const QString& exe);
 // A command prompt (cmd.exe; in Windows Terminal when that is the default)
 // in `folder`, with the user's normal rights (or as administrator when
 // `asAdministrator` is true, keeping `folder` instead of System32). On a
@@ -145,6 +147,7 @@ struct CommandOptions {
 };
 // User-defined command. Expands environment variables before inserting the
 // query as one argument; never implicitly starts cmd.exe or PowerShell.
+// `directory`: its working folder; empty for the program's own.
 // Neither option: through Explorer, with the user's normal rights, as it was
 // (Foxit warns about a caller it does not know, #64).
 void runCustom(const QString& command, const QString& directory, const QString& query,
@@ -189,7 +192,9 @@ void recycle(const QStringList& paths, HWND owner, std::function<void(bool)> don
 // the folder needs them). `done` as recycle's.
 void rename(const QString& path, const QString& newName, HWND owner, std::function<void(bool)> done);
 
-void copyText(const QString& text);
+// `secret`: marked so that clipboard histories, Windows' and Win顺's own, and
+// the copies sent to other devices leave it out.
+void copyText(const QString& text, bool secret = false);
 void copyFiles(const QStringList& paths); // the files, as Explorer copies them (no text)
 // As Explorer cuts them: pasted in a folder, they are moved there. They stay
 // where they are until then (nothing marks them: they are not Explorer's rows).

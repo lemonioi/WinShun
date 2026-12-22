@@ -6,6 +6,7 @@
 #include "WindowFrame.h"
 #include "platform/Shell.h"
 #include "platform/WindowEffects.h"
+#include "platform/WindowGraphics.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
@@ -230,10 +231,10 @@ void PluginUiController::toggleTopmost()
 void PluginUiController::replaceSpec(plugin::ui::WindowSpec spec)
 {
     m_spec = std::move(spec);
+    m_focusTarget = m_spec.focus; // before the new controls, which look for it as they are made
     syncFromSpec(true, true);
     emit chromeChanged();
     if (!m_spec.focus.isEmpty()) {
-        m_focusTarget = m_spec.focus;
         ++m_focusSeq;
         emit focusChanged();
     }
@@ -259,6 +260,8 @@ bool PluginUiController::applyUpdate(const plugin::ui::UpdateSpec& update, const
     if (hadChromeChange)
         emit chromeChanged();
 
+    if (!update.focus.isEmpty())
+        m_focusTarget = update.focus; // before the new controls, which look for it as they are made
     if (hadStructureReplace) {
         syncFromSpec(true, hadFooterChange || m_spec.footer != oldFooter);
     } else {
@@ -328,7 +331,6 @@ bool PluginUiController::applyUpdate(const plugin::ui::UpdateSpec& update, const
         flashNotice(update.notice->text, update.notice->tone, update.notice->durationMs);
 
     if (!update.focus.isEmpty()) {
-        m_focusTarget = update.focus;
         ++m_focusSeq;
         emit focusChanged();
     }
@@ -557,21 +559,6 @@ PluginUiManager::~PluginUiManager()
     closeAll();
 }
 
-void PluginUiManager::prepareBackdrop(QQuickWindow* window)
-{
-    if (!SystemTheme::backdropAvailable() && QQuickWindow::graphicsApi() != QSGRendererInterface::Direct3D11)
-        return;
-    const auto keepAlpha = [window] {
-        QSurfaceFormat format = window->requestedFormat();
-        if (format.alphaBufferSize() < 8) {
-            format.setAlphaBufferSize(8);
-            window->setFormat(format);
-        }
-    };
-    keepAlpha();
-    QObject::connect(window, &QQuickWindow::colorChanged, window, keepAlpha);
-}
-
 QString PluginUiManager::sizeGroupFor(const QString& pluginId, const QString& windowId)
 {
     return u"PluginUi."_s + pluginId + u"."_s + windowId;
@@ -710,7 +697,7 @@ QJsonObject PluginUiManager::openWindow(const QString& pluginId, const QString& 
     window->resize(initW, initH);
 
     if (!m_options.offscreen)
-        prepareBackdrop(window);
+        win::keepAlpha(window, true);
     window->create();
     frame->setWindow(window);
     connect(frame, &WindowFrame::doubleClicked, controller, [controller] {
@@ -830,13 +817,11 @@ void PluginUiManager::showWindow(Entry& entry, bool activate, bool initial)
     }
     if (!activate) {
         window->setProperty("_q_showWithoutActivating", true);
-        window->show();
+        win::showInItsState(window);
         return;
     }
     window->setProperty("_q_showWithoutActivating", false);
-    if (window->windowStates().testFlag(Qt::WindowMinimized))
-        window->setWindowStates(window->windowStates() & ~Qt::WindowMinimized);
-    window->show();
+    win::showInItsState(window);
     window->raise();
     win::bringToFront(window);
     window->requestActivate();

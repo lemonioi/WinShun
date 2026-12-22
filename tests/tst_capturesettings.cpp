@@ -5,6 +5,7 @@
 
 #include "CaptureSettings.h"
 #include "FeatureWords.h"
+#include "FileHold.h"
 #include "FileNameTemplate.h"
 #include "GameGuard.h"
 #include "KeyPresses.h"
@@ -75,6 +76,23 @@ class CaptureSettingsTest : public QObject {
     Q_OBJECT
 
 private slots:
+    // Held by another program as it is read: not saved over, and read once it is let go.
+    void heldFileIsNotEmpty()
+    {
+        QTemporaryDir dir;
+        const QString file = dir.filePath(u"capture.ini"_s);
+        captureplugin::CaptureSettings before(file);
+        before.setCaptureHotkey(u"Ctrl+Alt+A"_s);
+        writeByHand(file, "Hotkey", "Ctrl+Alt+Shift+A"); // Qt has not read this one yet, as at a start
+        FileHold hold(file);
+        QVERIFY(hold.held());
+        captureplugin::CaptureSettings unread(file);
+        hold.let();
+        unread.setCaptureKeepTool(!unread.options().keepTool);
+        QCOMPARE(CaptureOptions::load(settled(file)).hotkey, u"Ctrl+Alt+Shift+A"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(unread.options().hotkey, u"Ctrl+Alt+Shift+A"_s, 10'000);
+    }
+
     // The screenshot's functions found in the search box by their own words
     // (FeatureWords.h): Win顺 asks the plugin only when plugin.json's regex
     // matches, so it lists the same words as the plugin answers to.
@@ -915,7 +933,7 @@ private slots:
                              u"eraser"_s, u"undo"_s, u"redo"_s, u"round"_s, u"pin"_s, u"hang"_s, u"save"_s, u"cancel"_s,
                              u"copy"_s}));
         QCOMPARE(own[1], (QStringList {u"line"_s, u"marker"_s, u"spotlight"_s, u"ocr"_s, u"table"_s, u"formula"_s,
-                             u"translate"_s, u"qr"_s, u"long"_s, u"record"_s, u"delay"_s, u"cursor"_s, u"help"_s}));
+                             u"translate"_s, u"qr"_s, u"long"_s, u"record"_s, u"delay"_s, u"cursor"_s, u"collage"_s, u"help"_s}));
         QCOMPARE(toolbar::rowsFrom({}), own);
         QCOMPARE(CaptureOptions::normalizedToolbarOrder({}), QString());
         QCOMPARE(CaptureOptions::normalizedToolbarOrder(toolbar::joined(own)), QString()); // its own order: nothing to keep
@@ -985,6 +1003,28 @@ private slots:
         QCOMPARE(read[1].first(), u"ocr"_s);
     }
 
+    // 同类按钮合在一起 (GitHub #790): each family is one place, the first of
+    // it in the user's own order; a button left off is none of it.
+    void toolbarFamilies()
+    {
+        namespace toolbar = ws::capture::toolbar;
+        const toolbar::Rows own = toolbar::inFamilies(toolbar::defaultRows(), {});
+        QCOMPARE(own[0], (QStringList {u"rect+ellipse"_s, u"arrow+line"_s, u"pen+marker"_s, u"text"_s, u"number"_s, u"mosaic"_s,
+                             u"eraser"_s, u"undo"_s, u"redo"_s, u"round"_s, u"pin"_s, u"hang"_s, u"save"_s, u"cancel"_s, u"copy"_s}));
+        QCOMPARE(own[1], (QStringList {u"spotlight"_s, u"ocr+table+formula+qr"_s, u"translate"_s, u"long"_s, u"record"_s, u"delay"_s,
+                             u"cursor"_s, u"collage"_s, u"help"_s}));
+        // 二维码 first in the first row, the line before the arrow, and 椭圆, 表格 left off.
+        const toolbar::Rows moved = toolbar::inFamilies(toolbar::rowsFrom(u"qr,line,pen|ocr,arrow"_s), {u"ellipse"_s, u"table"_s});
+        QCOMPARE(moved[0].first(3), (QStringList {u"qr+ocr+formula"_s, u"line+arrow"_s, u"pen+marker"_s}));
+        QVERIFY(moved[0].contains(u"rect"_s) && moved[0].contains(u"ellipse"_s) && moved[1].contains(u"table"_s)); // the toolbar leaves those two off itself
+        // Every button is there once.
+        for (const toolbar::Rows& rows : {own, moved}) {
+            QStringList all = (rows[0] + rows[1]).join(u'+').split(u'+');
+            QCOMPARE(all.size(), qsizetype(toolbar::kButtons.size()));
+            QCOMPARE(all.removeDuplicates(), 0);
+        }
+    }
+
     // The OCR choices of the mouse buttons and the toolbar's buttons left
     // off (#57), stage 7's options and smart redaction's.
     void toolbarStageSevenAndRedaction()
@@ -995,6 +1035,8 @@ private slots:
         const CaptureOptions fresh = CaptureOptions::load(file);
         QVERIFY(fresh.toolbarHidden.isEmpty()); // all shown
         QVERIFY(fresh.toolbarOrder.isEmpty()); // in the toolbar's own order
+        QVERIFY(!fresh.toolbarFamilies); // each button in a place of its own
+        QVERIFY(!fresh.toolbarFoldSecondRow); // both rows shown by default
 
         CaptureOptions o = fresh;
         o.mouseDoubleLeft = u"ocrcopy"_s;
@@ -1028,8 +1070,9 @@ private slots:
         QCOMPARE(typed.toolbarHidden, u"undo,ocr"_s);
 
         QVERIFY(!typed.cursor && typed.controlsUia && typed.delay == 5);
-        QVERIFY(!typed.keepTool && typed.lastTool.isEmpty()); // 选好区域后直接拿起上次的工具: off, no tool yet
+        QVERIFY(!typed.keepTool && typed.lastTools.isEmpty()); // 选好区域后直接拿起上次的工具: off, no tool yet
         QVERIFY(!typed.gridLines);
+        QCOMPARE(typed.lineWeight, u"thin"_s);
         QCOMPARE(typed.windowAction, u"copy"_s); // 截当前窗口 / 截当前屏幕: copied at once
         QCOMPARE(typed.screenAction, u"copy"_s);
         QCOMPARE(CaptureOptions::normalizedWholeAction(u" Pin "_s), u"pin"_s);
@@ -1038,8 +1081,11 @@ private slots:
         typed.windowAction = u"none"_s;
         typed.screenAction = u"save"_s;
         typed.gridLines = true;
+        typed.lineWeight = u"thick"_s;
         typed.keepTool = true;
-        typed.lastTool = u"arrow"_s;
+        typed.lastTools = {u"arrow"_s, u"rect"_s};
+        typed.toolbarFamilies = true;
+        typed.toolbarFoldSecondRow = true;
         QCOMPARE(typed.colorFormat, u"hex"_s);
         QVERIFY(typed.pinsHotkey.isEmpty() && typed.pinsRestoreHotkey.isEmpty());
         QCOMPARE(typed.pinDoubleClick, u"reset"_s);
@@ -1054,9 +1100,12 @@ private slots:
         const CaptureOptions seven = CaptureOptions::load(file);
         QVERIFY(seven.cursor && !seven.controlsUia);
         QVERIFY(seven.keepTool && seven.gridLines);
+        QCOMPARE(seven.lineWeight, u"thick"_s);
         QCOMPARE(seven.windowAction, u"none"_s);
         QCOMPARE(seven.screenAction, u"save"_s);
-        QCOMPARE(seven.lastTool, u"arrow"_s);
+        QCOMPARE(seven.lastTools, (QStringList {u"arrow"_s, u"rect"_s}));
+        QVERIFY(seven.toolbarFamilies);
+        QVERIFY(seven.toolbarFoldSecondRow);
         QCOMPARE(seven.delay, 10);
         QCOMPARE(seven.colorFormat, u"hsl"_s);
         QCOMPARE(seven.pinsHotkey, u"Ctrl+Alt+H"_s);
@@ -1312,6 +1361,41 @@ private slots:
         QVERIFY(W::shouldDismissOnForeground(bubble, appA, appB));
     }
 
+    // 选区边框粗细 (GitHub #823): three that differ at every scaling, the handles still seen on the thickest.
+    void selectionLineWeights()
+    {
+        using namespace ws::capture;
+        for (const double dpr : {1.0, 1.25, 1.5, 1.75, 2.0, 3.0}) {
+            const int thin = selectionLine(dpr), medium = selectionLine(dpr, LineWeight::Medium), thick = selectionLine(dpr, LineWeight::Thick);
+            QVERIFY(thin < medium && medium < thick);
+            for (const LineWeight weight : {LineWeight::Thin, LineWeight::Medium, LineWeight::Thick}) {
+                const int side = selectionHandle(dpr, weight);
+                QVERIFY(side % 2 == 1 && side / 2 > selectionLine(dpr, weight));
+                QCOMPARE(lineWeightFromName(lineWeightName(weight)), weight);
+            }
+        }
+        QCOMPARE(lineWeightFromName(u"bogus"_s), LineWeight::Thin);
+    }
+
+    // Win+Shift+S (GitHub #820) given back to Windows: no shortcut is that key any more, the others stay.
+    void winShiftSGivenBack()
+    {
+        QTemporaryDir dir;
+        const QString file = dir.filePath(u"capture.ini"_s);
+        ws::captureplugin::CaptureSettings settings(file);
+        QVERIFY(!settings.winShiftSUsed());
+        settings.setCaptureHotkey(u"Win+Shift+S"_s);
+        settings.setCaptureOcrHotkey(u"Ctrl+Alt+O"_s);
+        QVERIFY(settings.winShiftSUsed());
+        QSignalSpy asked(&settings, &ws::captureplugin::CaptureSettings::winShiftSAsked);
+        settings.giveBackWinShiftS();
+        QCOMPARE(asked.size(), 1);
+        QCOMPARE(asked.first().first().toString(), u"give_back"_s);
+        QVERIFY(!settings.winShiftSUsed());
+        QVERIFY(CaptureOptions::load(file).hotkey.isEmpty());
+        QCOMPARE(CaptureOptions::load(file).ocrHotkey, u"Ctrl+Alt+O"_s);
+    }
+
     // GitHub #761: hover outline transition speed setting and normalization.
     void hoverAnimationOption()
     {
@@ -1394,12 +1478,37 @@ private slots:
 
         ws::captureplugin::CaptureSettings settings(file);
         QCOMPARE(settings.captureSaveNameFormat(), QString());
-        QVERIFY(settings.previewSaveName(u"bug_{w}x{h}_{app}"_s).endsWith(u"bug_1920x1080_Chrome.png"_s));
+        QVERIFY(settings.previewSaveName(u"bug_{w}x{h}_{app}"_s, u"png"_s).endsWith(u"bug_1920x1080_Chrome.png"_s));
 
         QSignalSpy changed(&settings, &ws::captureplugin::CaptureSettings::changed);
         settings.setCaptureSaveNameFormat(u"  proj_{yyyy}-{MM}-{dd}_{HHmmss}  "_s);
         QCOMPARE(changed.count(), 1);
         QCOMPARE(CaptureOptions::load(file).saveNameFormat, u"proj_{yyyy}-{MM}-{dd}_{HHmmss}"_s);
+    }
+
+    // What 保存 writes: kept, a word it does not know is PNG, and a picture
+    // past what the file can hold is one too.
+    void saveFormatChosenOnceForAll()
+    {
+        using namespace ws::capture;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.filePath(u"capture.ini"_s);
+        QCOMPARE(CaptureOptions::load(file).savePrefs().format, SaveFormat::Png);
+        ws::captureplugin::CaptureSettings settings(file);
+        settings.setCaptureSaveFormat(u"webp"_s);
+        QCOMPARE(CaptureOptions::load(file).savePrefs().format, SaveFormat::Webp);
+        QVERIFY(settings.previewSaveName(u"a"_s, settings.captureSaveFormat()).endsWith(u"a.webp"_s));
+        settings.setCaptureSaveFormat(u"jpg"_s);
+        QCOMPARE(CaptureOptions::load(file).savePrefs().format, SaveFormat::Jpeg);
+        settings.setCaptureSaveFormat(u"heic"_s);
+        QCOMPARE(CaptureOptions::load(file).savePrefs().format, SaveFormat::Png);
+
+        QCOMPARE(fittingFormat(SaveFormat::Webp, {1200, 16383}), SaveFormat::Webp);
+        QCOMPARE(fittingFormat(SaveFormat::Webp, {1200, 16384}), SaveFormat::Png);
+        QCOMPARE(fittingFormat(SaveFormat::Jpeg, {1200, 65535}), SaveFormat::Jpeg);
+        QCOMPARE(fittingFormat(SaveFormat::Jpeg, {65536, 1200}), SaveFormat::Png);
+        QCOMPARE(fittingFormat(SaveFormat::Pdf, {1200, 90000}), SaveFormat::Pdf);
     }
 
     // #786 #10: first 6 global hotkeys also detect self-clashes in exact registration order.

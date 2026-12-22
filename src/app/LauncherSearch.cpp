@@ -318,10 +318,11 @@ bool Launcher::matchesShownRows() const
         && fileExtensions() == m_shownExtensions && fileTypeFolders() == m_shownTypeFolders
         && rankBy() == m_shownRankBy && nameOrder() == m_shownOrder && (m_panel || sort() == m_shownSort)
         && m_kindOrder == m_shownKindOrder
-        && m_preferredTypes == m_shownPreferredTypes && keywordKey == m_shownKeyword
+        && m_preferredTypes == m_shownPreferredTypes && m_preferredFolders == m_shownPreferredFolders
+        && keywordKey == m_shownKeyword
         && (m_scope != Content || (m_contentFolder == m_shownContentFolder && pickKey(m_contentPick) == m_shownPick
                                    && contentTypesKey() == m_shownContentTypes))
-        && (!text.isEmpty() || (m_startList == m_shownStartList && m_favoriteGroup == m_shownFavoriteGroup))
+        && (!text.isEmpty() || (m_startList == m_shownStartList && m_newestFolders == m_shownNewestFolders && m_favoriteGroup == m_shownFavoriteGroup))
         && panelKey() == m_shownPanelKey
         && typingKey() == m_shownTyping && regexTerms() == m_shownRegex && m_fuzzyMode == m_shownFuzzyMode
         && (m_scope != Apps || m_appsView == m_shownAppsView);
@@ -494,6 +495,7 @@ void Launcher::search(bool more)
         if (text.isEmpty() || pureEmpty) {
             m_replacePending = false;
             m_results.clear();
+            setRowsAreApps(false);
             m_haveResults = false;
             m_shownStale = false;
             m_historyDirty = false;
@@ -547,9 +549,11 @@ void Launcher::search(bool more)
     request.kindOrder = m_kindOrder;
     request.rankBy = rankBy();
     request.preferredTypes = m_preferredTypes;
+    request.preferredFolders = m_preferredFolders;
     request.excludedTypes = m_excludedTypes;
     request.excludedFileNames = m_excludedFileNames;
     request.startList = m_startList == RecentlyModified ? ws::StartList::Modified : ws::StartList::Opened;
+    request.newestFolders = m_newestFolders;
     request.recentItems = m_recentItems;
     request.favoritesOnStart = m_favoritesOnStart;
     request.limit = kPage * m_pages;
@@ -710,7 +714,17 @@ void Launcher::showRows(SearchResults rows, QStringList highlights, QStringList 
         m_tileRows = tileRows;
         emit tileRowsChanged(); // before the rows: the list counts them out as it takes these
     }
+    // 应用's rows are for its tiles alone: the list lets go of its own before
+    // they come in, and takes the next scope's once those are there.
+    if (m_scope == Apps)
+        setRowsAreApps(true);
+    m_replacingRows = true;
     m_results.assign(std::move(rows), std::move(highlights), std::move(fuzzyHighlights));
+    m_replacingRows = false;
+    if (m_scope == Apps)
+        m_appTiles.assign(m_results.items(), {});
+    else
+        setRowsAreApps(false);
     m_shownText = searchText();
     m_shownScope = m_scope;
     m_shownExtensions = fileExtensions();
@@ -719,9 +733,11 @@ void Launcher::showRows(SearchResults rows, QStringList highlights, QStringList 
     m_shownOrder = nameOrder();
     m_shownSort = sort();
     m_shownStartList = m_startList;
+    m_shownNewestFolders = m_newestFolders;
     m_shownFavoriteGroup = m_favoriteGroup;
     m_shownKindOrder = m_kindOrder;
     m_shownPreferredTypes = m_preferredTypes;
+    m_shownPreferredFolders = m_preferredFolders;
     m_shownKeyword = m_keyword ? m_keyword->pluginId + u'/' + m_keyword->commandId : QString();
     m_shownContentFolder = m_contentFolder;
     m_shownContentTypes = contentTypesKey();
@@ -808,6 +824,7 @@ void Launcher::searchSuggestedPaths()
     request.kindOrder = m_kindOrder;
     request.rankBy = rankBy();
     request.preferredTypes = m_preferredTypes;
+    request.preferredFolders = m_preferredFolders;
     request.excludedTypes = m_excludedTypes;
     request.excludedFileNames = m_excludedFileNames;
     request.limit = kPage;

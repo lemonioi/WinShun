@@ -86,7 +86,7 @@ Window {
     // Skipped until the Keys page or search needs it, avoiding ~150 JS object
     // allocations on Settings open and on every unrelated editor.changed().
     readonly property var shortcutSections: {
-        if (!keysSlot.item && !shortcutsWanted && !allPagesLoaded)
+        if (!keysSlot.item && !shortcutsWanted)
             return []
         const context = {
             all: true,
@@ -289,6 +289,7 @@ Window {
         navPrefetch.stop()
         navPending = -1
         navHovered = -1
+        pointedPage = -1
         edgeGate.cancel()
         navHistory.clear()
         // Each page made so far its own (its recorders stopped, its fields cleared, …).
@@ -326,6 +327,9 @@ Window {
         // that opening goes elsewhere.
         currentPage = 0
         currentTab = 0
+        recentPages = [0]
+        dropWait.stop()
+        settingsSearch.forgetAll()
         flick.stopScrolling()
         flick.contentY = 0
         lastTabs = []
@@ -334,8 +338,7 @@ Window {
         revealAfterFrame = ""
         scrollAfterFrame = null
         scrollToBottomAfterFrame = false
-        fadeOut.stop()
-        snapshot.source = ""
+        oldLook.drop()
         pluginGridY = 0
         galleryGridY = 0
         navFlick.contentY = 0
@@ -350,20 +353,17 @@ Window {
         for (let i = 0; i < pageSlots.length; ++i)
             pageSlots[i].item?.opened()
         // Pages are built strictly on demand (hover prefetch, edge overscroll,
-        // click, or Settings Search focus/typing), never eagerly in the
-        // background on every open: keeps opening Settings lean (~20-40 MB
-        // instead of 220-280 MB for all ten pages).
+        // click, a search's results), never eagerly in the background on every
+        // open: keeps opening Settings lean (~20-40 MB instead of 220-280 MB
+        // for all ten pages).
     }
 
     // ---- The pages, made when needed (PageSlot) -----------------------------
-    // Opening makes only the page shown (onVisibleChanged); after its first
-    // frame the others are made one at a time between frames (refreshAfterOpen,
-    // fillTimer), then 按键一览's sections one by one. Whatever needs a page
-    // not made yet makes it at once: going to it (showPage, part), showSetting
-    // (loadAllPages). The search waits for them all (searchReady), never makes
-    // them all at once: the box taking the keyboard hurries the filling
-    // (fillFast); something typed makes the rest one per turn (fillNow).
-    property bool allPagesLoaded: false
+    // Opening makes only the page shown (onVisibleChanged). Whatever needs a
+    // page not made yet makes it at once: going to it (showPage), one of its
+    // parts (part). The search makes only the pages whose results come into
+    // view (lookUp, moreResults). The last pagesKept pages gone to stay; the
+    // others are put away soon after they are left (dropPages).
     readonly property list<PageSlot> pageSlots: [generalSlot, keysSlot, appearanceSlot, scopeSlot, resultsSlot, integrationSlot,
         favoritesSlot, clipboardSlot, pluginsSlot, aiSlot, guideSlot, healthSlot] // in the order of `pages`
     // 按键一览's sections made so far (its Repeater's model, one element each).
@@ -379,12 +379,14 @@ Window {
         else if (shortcutsWanted)
             makeShortcuts(shortcutSections.length)
     }
-    // 按键一览 shown: its sections all made at once (else one at a time, filling).
+    // 按键一览 shown, or some of the search's results in it: its sections made.
     property bool shortcutsWanted: false
     onShortcutsWantedChanged: if (shortcutsWanted) makeShortcuts(shortcutSections.length)
     onCurrentPageChanged: {
         if (currentPage === keysPage && currentTab >= keysListTab)
             shortcutsWanted = true
+        recentPages = [currentPage, ...recentPages.filter(index => index !== currentPage)].slice(0, pagesKept)
+        dropWait.restart()
         if (leftPagesIdle)
             leftPages.restart() // half a minute from the last move
     }
@@ -395,82 +397,80 @@ Window {
             leftPages.restart()
     }
 
-    // Closed a while ago (App, half a minute after the window was hidden): the
-    // pages made for that opening go, one per turn of the event loop, all but
-    // the first, which the next opening shows. Every page looked at, and all
-    // of them once the search was used, stayed for as long as Win顺 ran:
-    // ~250 MB at 150% (GitHub #459, 587 MB of 窗口和数据 on a larger screen).
-    function unloadPages(): void {
-        if (!visible)
-            putPagesAway(false)
+    // The pages put away, each ~10 to 25 MB. Every page looked at stayed for
+    // half a minute after the last move, and all of them while the search was
+    // on: ~120 MB more (GitHub #807). Going back to one of the last few finds
+    // it there; one further back is made again (40 to 150 ms, most of it
+    // while the pointer rests on its category: hoverNav).
+    property int pagesKept: 3 // the previews keep them all
+    property var recentPages: [0] // the pages gone to, the last first, pagesKept at most
+    property int pointedPage: -1 // the last one made ahead (hoverNav, edgeGate)
+    property bool pagesDropped: false // some were put away since their memory was last given back
+    function keepsPage(index: int): bool {
+        return index === currentPage || index === navHovered || index === navPending || index === pointedPage
+               || pagesKept >= pageSlots.length || recentPages.indexOf(index) >= 0 || beforeSearch?.page === index
+               || (searching && settingsSearch.counts[index] > 0 && page.y + pageSlots[index].y < resultsEnd
+                   && (settingsSearch.waiting < 0 || index < settingsSearch.waiting)) // results on show, or nearly
+               || settingsSearch.wanted(index, searchBox.query, resultsInView)
+               || settingsSearch.current?.section?.page === index // what Enter goes to, wherever it is
     }
-    // Open, even while focused: pages the user switched away from go after
-    // leftPagesMs of staying on the current page (restarted on every page/tab
-    // move), so browsing Settings and staying on 运行状况 does not retain
-    // hundreds of megabytes of visited pages. Never during search, fillFast,
-    // nav hover/click, modals, or hotkey recording.
+    function putAway(index: int): void {
+        if (settingsSearch.knows(index))
+            readPage(index) // as its options are now
+        leavePage(index)
+    }
+    function leavePage(index: int): void {
+        pageSlots[index].unload()
+        if (index === keysPage) { // 按键一览's sections went with it: made again as on a first opening
+            shortcutsWanted = false
+            shortcutModel.clear()
+        }
+        pagesDropped = true
+    }
+    // One page per turn of the event loop.
+    function dropPages(): void {
+        if (!visible || modalOpen || editor.recordingHotkey)
+            return
+        for (let i = pageSlots.length - 1; i >= 0; --i) {
+            if (pageSlots[i].item !== null && !keepsPage(i)) {
+                putAway(i)
+                Qt.callLater(window.dropPages)
+                return
+            }
+        }
+        // Their memory back now, not when the window is next left; the
+        // JavaScript side by the App, once the objects are gone (a deleteLater).
+        if (pagesDropped) {
+            pagesDropped = false
+            editor.pagesPutAway()
+        }
+    }
+    Timer { // not in the frame that shows the next page, nor between two letters typed
+        id: dropWait
+        interval: window.searching ? 1000 : 400
+        onTriggered: window.dropPages()
+    }
+    // Open and left alone for a while, even while focused: only the page on
+    // show stays, and what the search knew of the others is read anew next
+    // time. Never during search, modals, or hotkey recording.
     property int leftPagesMs: 30000
-    property bool leftPagesGone: false // putPagesAway(true) put some away, and has not said so yet
     readonly property bool leftPagesIdle: visible && !searching && !fillFast && navPending < 0 && !modalOpen
                                           && !editor.recordingHotkey
     onLeftPagesIdleChanged: leftPagesIdle ? leftPages.restart() : leftPages.stop()
     Timer {
         id: leftPages
         interval: window.leftPagesMs
-        onTriggered: window.putPagesAway(true)
+        onTriggered: window.trimUnusedPagesNow()
     }
-    // Immediate manual trim (e.g. 〔现在就归还〕 on 运行状况).
-    function trimUnusedPagesNow(): void {
+    function trimUnusedPagesNow(): void { // also 〔现在就归还〕 on 运行状况 (App::giveMemoryBack)
         if (!leftPagesIdle)
             return
         leftPages.stop()
-        fillTimer.stop()
-        let dropped = false
-        for (let i = pageSlots.length - 1; i >= 0; --i) {
-            if (i === currentPage)
-                continue
-            if (pageSlots[i].unload()) {
-                allPagesLoaded = false
-                dropped = true
-            }
-        }
-        if (keysSlot.item === null) {
-            shortcutsWanted = false
-            shortcutModel.clear()
-        }
-        if (dropped)
-            editor.pagesPutAway(true)
-    }
-    // One page per turn of the event loop: `shown`, all but the one on show
-    // (stopped by anything that ends leftPagesIdle); hidden, all but the first.
-    function putPagesAway(shown: bool): void {
-        if (shown ? !leftPagesIdle : visible)
-            return
-        const kept = shown ? currentPage : 0
-        if (shown)
-            fillTimer.stop() // the search's filling, left unfinished: not made again behind this
-        for (let i = pageSlots.length - 1; i >= 0; --i) {
-            if (i === kept || (shown && i === navHovered)) // pointed at: about to be gone to (hoverNav)
-                continue
-            if (pageSlots[i].unload()) {
-                allPagesLoaded = false
-                leftPagesGone = shown
-                Qt.callLater(window.putPagesAway, shown)
-                return
-            }
-        }
-        // Their memory back now, not when the window is next left; closed, what
-        // the window draws with too, whether a page went or not (App::settingsPagesWentAway).
-        if (leftPagesGone || !shown) {
-            leftPagesGone = false
-            editor.pagesPutAway(shown)
-        }
-        if (keysSlot.item === null) { // 按键一览's sections went with their page: made again as on a first opening
-            shortcutsWanted = false
-            shortcutModel.clear()
-        }
-        // Their JavaScript side: collected by the App once the objects are
-        // gone (destroy() is a deleteLater; nothing of them could go from here).
+        recentPages = [currentPage]
+        pointedPage = -1
+        if (!searchBox.editing) // else it would all be read again at once
+            settingsSearch.forgetAll()
+        dropPages()
     }
 
     // The page if it has been made; null if not (or no such page).
@@ -479,80 +479,14 @@ Window {
     }
     // The page, made now if it is not yet; null for 拾穗计划 (GleaningPage), no slot.
     function loadPage(index: int): Item {
-        if (index < 0 || index >= pageSlots.length)
-            return null
-        const made = pageSlots[index].load()
-        if (!allPagesLoaded) {
-            let all = true
-            for (let i = 0; i < pageSlots.length && all; ++i)
-                all = pageSlots[i].item !== null
-            allPagesLoaded = all
-        }
-        return made
+        return index >= 0 && index < pageSlots.length ? pageSlots[index].load() : null
     }
-    // The first page (in the categories' order) neither made nor being made; -1: none.
-    function nextToMake(): int {
-        for (let i = 0; i < pageSlots.length; ++i) { // a list property: no Array.prototype.find
-            if (pageSlots[i].item === null && pageSlots[i].incubator === null)
-                return i
-        }
-        return -1
-    }
-    // Everything made now (showSetting, which looks a row up at once).
+    // Every page made, for the previews and probes.
     function loadAllPages() {
         for (let i = 0; i < pageSlots.length; ++i)
-            pageSlots[i].load()
-        makeShortcuts(shortcutSections.length) // after keysSlot loads so shortcutSections is populated
-        fillTimer.stop()
-        allPagesLoaded = true
+            makeNow(i)
+        shortcutsWanted = true
     }
-    // Every page and 按键一览's sections made: the search may look (its query
-    // is the box's from then on, worked out over all of them at once).
-    readonly property bool searchReady: allPagesLoaded && shortcutModel.count >= shortcutSections.length
-    // The box has the keyboard: the filling as fast as it goes in the background
-    // (the next page as soon as one is made).
-    readonly property bool fillFast: !searchReady && (searchBox.editing || searchBox.query.length > 0)
-    onFillFastChanged: {
-        if (fillFast && visible) {
-            fillInBackground()
-            Qt.callLater(window.fillStep)
-        }
-    }
-    // The pages not made yet, one after another in the background (fillTimer;
-    // it stops once all are made, or the window is hidden).
-    function fillInBackground(): void {
-        if (visible && !searchReady)
-            fillTimer.start()
-    }
-    // Something typed waits for searchReady: the rest made now, a page (or a
-    // few of 按键一览's sections) per turn of the event loop (fillNow), keys
-    // and frames in between; sooner than the background's few ms per frame.
-    readonly property bool fillWaited: !searchReady && searchBox.query.length > 0
-    onFillWaitedChanged: if (fillWaited && visible) Qt.callLater(window.fillNow)
-    function fillNow(): void {
-        if (!fillWaited || !visible)
-            return
-        for (let i = 0; i < pageSlots.length; ++i) {
-            if (pageSlots[i].incubator !== null) { // being made in the background: finished now
-                loadPage(i)
-                Qt.callLater(window.fillNow)
-                return
-            }
-        }
-        const next = nextToMake()
-        if (next >= 0) {
-            loadPage(next)
-            Qt.callLater(window.fillNow)
-            return
-        }
-        allPagesLoaded = true
-        if (shortcutModel.count < shortcutSections.length) {
-            makeShortcuts(shortcutModel.count + 3)
-            Qt.callLater(window.fillNow)
-        }
-    }
-    // Enter pressed before searchReady: done once the results are there.
-    property bool activatePending: false
     // A row or section of a page (its index or id) by name (SettingsPage.parts), its page made if need be.
     function part(which, name) {
         const index = pageIndex(which)
@@ -561,6 +495,67 @@ Window {
         if (!found)
             console.warn("settings: no part", name, "on page", index)
         return found ?? null
+    }
+
+    // ---- The pages and the search (SettingsSearch) --------------------------
+    // The search knows every page's options without the pages: once the box
+    // takes the keyboard each is made in the background, read, and put away
+    // unless it is to stay (fillStep; a page per turn when something typed
+    // waits for it, fillNow). Then what is typed is looked up at once, and
+    // only the pages with the results in view are made before they are shown
+    // (lookUp); those further down as the results are scrolled (moreResults).
+    readonly property bool searchReady: settingsSearch.known === pageSlots.length
+    // As many results as the page column can show at least (a row is some 65 high).
+    readonly property int resultsInView: Math.ceil(flick.height / 56)
+    // How far down the results' pages are made, and kept: a view below the one on show.
+    readonly property real resultsEnd: flick.contentY + 2 * flick.height
+    onResultsEndChanged: Qt.callLater(window.moreResults)
+    // What is searched for: the box's, once its first results can be shown.
+    // Until then what was on show stays (no 没有找到 meanwhile).
+    property string appliedQuery: ""
+
+    // What the page's rows can be found by, read from it (SettingRow.words).
+    // 按键一览's are not made with their page: theirs from what they show.
+    function readPage(index: int): void {
+        const shortcuts = []
+        if (index === keysPage && !keysSlot.whole) {
+            const page = [pages[index].title].concat(pageKeywords[index].split(";"))
+            for (const section of shortcutSections) {
+                for (const row of section.rows)
+                    shortcuts.push({ title: row.text, keywords: [row.keys], values: [row.keys],
+                                     options: [qsTr("去设置")], context: page.concat(section.title) })
+            }
+        }
+        settingsSearch.learn(index, pageItem(index), shortcuts)
+    }
+    function readAndLeave(index: int): void {
+        readPage(index)
+        if (pageItem(index) !== null && !keepsPage(index))
+            leavePage(index)
+    }
+    // The next page to read, -1 for none: first one being made already.
+    function nextToRead(): int {
+        let next = -1
+        for (let i = pageSlots.length - 1; i >= 0; --i) { // a list property: no Array.prototype.find
+            if (!settingsSearch.knows(i) && (next < 0 || pageSlots[next].incubator === null || pageSlots[i].incubator !== null))
+                next = i
+        }
+        return next
+    }
+    // The box has the keyboard: the reading as fast as it goes in the background
+    // (the next page as soon as one is read).
+    readonly property bool fillFast: !searchReady && (searchBox.editing || searchBox.query.length > 0)
+    onFillFastChanged: {
+        if (fillFast && visible) {
+            fillInBackground()
+            Qt.callLater(window.fillStep)
+        }
+    }
+    // The pages not read yet, one after another in the background (fillTimer;
+    // it stops once all are, or the window is hidden).
+    function fillInBackground(): void {
+        if (visible && !searchReady)
+            fillTimer.start()
     }
     Timer {
         id: fillTimer
@@ -571,11 +566,8 @@ Window {
     // One page at a time, made in the background 8 ms at a time whenever the
     // event loop is idle (PageSlot.prefetch: the engine's incubation, hurried:
     // SettingsEditor.hurryIncubation), frames and input in between, not 40 to
-    // 150 ms at once; the next as soon as one is made (pageMade). At the
-    // window's own pace, a third of a frame now and then, the ten took 5 s
-    // and a press in the list a second after opening still made its page
-    // itself. None started while the page is being scrolled. Then 按键一览's
-    // sections, one per step (a few rows each).
+    // 150 ms at once; the next as soon as one is made (pageMade). None started
+    // while the page is being scrolled.
     function fillStep(): void {
         if (!visible || searchReady) {
             fillTimer.stop()
@@ -583,29 +575,117 @@ Window {
         }
         if (fillWaited) // fillNow's
             return
+        const next = nextToRead()
+        if (pageItem(next) !== null) {
+            readAndLeave(next)
+            Qt.callLater(window.fillStep)
+            return
+        }
         for (let i = 0; i < pageSlots.length; ++i) {
             if (pageSlots[i].incubator !== null)
                 return
         }
-        const next = nextToMake()
-        if (next >= 0) {
-            if (!flick.moving && !flick.flicking && !wheelScroll.running) {
-                pageSlots[next].prefetch(window.pageMade)
-                editor.hurryIncubation(window, true) // stops by itself once the page is made
-            }
+        if (!flick.moving && !flick.flicking && !wheelScroll.running) {
+            pageSlots[next].prefetch()
+            editor.hurryIncubation(window, true) // stops by itself once the page is made
+        }
+    }
+    // Something typed waits for searchReady: the rest made and read now, a page
+    // per turn of the event loop, keys and frames in between; sooner than the
+    // background's few ms per frame.
+    readonly property bool fillWaited: !searchReady && searchBox.query.length > 0
+    onFillWaitedChanged: if (fillWaited && visible) Qt.callLater(window.fillNow)
+    function fillNow(): void {
+        if (!fillWaited || !visible)
+            return
+        const next = nextToRead()
+        loadPage(next)
+        readAndLeave(next)
+        Qt.callLater(window.fillNow)
+    }
+    onSearchReadyChanged: {
+        if (!searchReady)
+            return
+        fillTimer.stop()
+        dropWait.restart() // and gives back what those read held
+        lookUp()
+    }
+    Connections { // a page is made: whatever waits for it goes on
+        target: settingsContext
+        function onPageMade(index) { Qt.callLater(window.pageMade) }
+    }
+    function pageMade(): void {
+        if (!visible)
+            return
+        if (fillTimer.running && !fillWaited)
+            fillStep()
+        lookUp()
+        moreResults()
+    }
+    // The next page of the search's: in the background, or at once.
+    function makeForSearch(index: int): void {
+        if (index === keysPage)
+            shortcutsWanted = true
+        if (pageItem(index) === null) {
+            pageSlots[index].prefetch()
+            editor.hurryIncubation(window, true)
+        } else {
+            makeShortcuts(shortcutSections.length) // all that was missing
+            Qt.callLater(window.pageMade)
+        }
+    }
+    function makeNow(index: int): bool {
+        if (index === keysPage)
+            shortcutsWanted = true
+        const made = loadPage(index)
+        makeShortcuts(shortcutSections.length)
+        return made !== null
+    }
+    // What is typed, looked up: shown once the pages of its first results, and
+    // of the best one, are there; each made, this is called again (pageMade).
+    function lookUp(): void {
+        const query = searchBox.query
+        if (query.length === 0) {
+            appliedQuery = ""
             return
         }
-        allPagesLoaded = true // the last one made since
-        if (shortcutModel.count < shortcutSections.length)
-            makeShortcuts(shortcutModel.count + 1)
-        if (searchReady)
-            fillTimer.stop()
+        if (!searchReady || query === appliedQuery)
+            return
+        if (!searching) { // the pages there may have changed since they were read
+            for (let i = 0; i < pageSlots.length; ++i) {
+                if (pageItem(i) !== null)
+                    readPage(i)
+            }
+        }
+        const next = settingsSearch.toMake(query, resultsInView)
+        if (next >= 0)
+            makeForSearch(next)
+        else
+            appliedQuery = query
+        dropWait.restart()
     }
-    // A page made in the background: the next one at once.
-    function pageMade(): void {
-        if (!fillWaited && fillTimer.running)
-            Qt.callLater(window.fillStep)
+    // The same, done when this returns (showSetting, restorePlace).
+    function lookUpNow(): void {
+        for (let next = nextToRead(); next >= 0; next = nextToRead()) {
+            loadPage(next)
+            readAndLeave(next)
+        }
+        for (;;) {
+            const next = settingsSearch.toMake(searchBox.query, resultsInView)
+            if (next < 0 || !makeNow(next))
+                break
+        }
+        appliedQuery = searchBox.query
     }
+    // The results' next page, once the end of those made comes near.
+    function moreResults(): void {
+        const next = settingsSearch.waiting
+        if (searching && next >= 0 && appliedQuery === searchBox.query && pageSlots[next].incubator === null
+                && flick.contentHeight < resultsEnd)
+            makeForSearch(next)
+    }
+    // Enter pressed before the results are there: done once they are.
+    property bool activatePending: false
 
     // Settings::fileManager's names, as the user knows them.
     function fileManagerName(name: string): string {
@@ -641,9 +721,8 @@ Window {
                 return
             const target = window.adjacentView(dir)
             if (target && target.page !== window.currentPage && target.page < window.pageSlots.length) {
-                const slot = window.pageSlots[target.page]
-                if (slot && !slot.item && !slot.incubator)
-                    slot.prefetch(null)
+                window.pointedPage = target.page
+                window.pageSlots[target.page].prefetch()
             }
         }
         onTriggered: (dir) => window.stepAdjacentView(dir)
@@ -701,10 +780,8 @@ Window {
             return ""
         const title = pages[index].title
         const pid = entry.pluginId ?? ""
-        if (index === pluginsPage && ((entry.tab ?? 0) === 0 || (entry.tab ?? 0) === 1) && pid.length > 0) {
-            const name = pageItem(pluginsPage)?.parts.pluginsSection.pluginName(pid)
-            return title + " › " + (name && name.length > 0 ? name : pid)
-        }
+        if (index === pluginsPage && ((entry.tab ?? 0) === 0 || (entry.tab ?? 0) === 1) && pid.length > 0)
+            return title + " › " + editor.plugins.pluginName(pid)
         const tabs = pageTabs[index] ?? []
         const tabIdx = entry.tab ?? 0
         if (tabs.length > 0 && tabIdx >= 0 && tabIdx < tabs.length)
@@ -766,13 +843,16 @@ Window {
         try {
             const targetQuery = entry.query ?? ""
             if (targetQuery.length > 0) {
-                loadAllPages()
                 const originIndex = pageIndex(entry.pageId ?? "")
                 beforeSearch = originIndex >= 0
                     ? { page: originIndex, tab: entry.tab ?? 0, y: 0 }
                     : null
                 searchBox.setText(targetQuery)
+                lookUpNow()
                 layoutNow()
+                while (settingsSearch.waiting >= 0 && flick.contentHeight - flick.height < (entry.scrollY ?? 0)
+                        && makeNow(settingsSearch.waiting))
+                    layoutNow()
                 flick.stopScrolling()
                 const maxY = Math.max(0, flick.contentHeight - flick.height)
                 flick.contentY = Math.max(0, Math.min(maxY, entry.scrollY ?? 0))
@@ -1038,8 +1118,11 @@ Window {
         interval: 60
         onTriggered: {
             const index = window.navHovered
-            if (window.visible && index >= 0 && index < window.pageSlots.length && index !== window.navPending)
-                window.pageSlots[index].prefetch(null)
+            if (window.visible && index >= 0 && index < window.pageSlots.length && index !== window.navPending) {
+                window.pointedPage = index
+                window.pageSlots[index].prefetch()
+                dropWait.restart() // the one pointed at before
+            }
         }
     }
     // That page made faster than the window's own pace meanwhile.
@@ -1073,15 +1156,26 @@ Window {
     // the right narrowed down to those that fit (SettingRow, SettingsSection).
     SettingsSearch {
         id: settingsSearch
-        // Only once every page is made (the box makes them: onQueryChanged
-        // there), so that each row is there to be matched and counted.
-        query: window.searchReady ? searchBox.query : ""
+        query: window.appliedQuery
         highlightColor: Theme.matchColor
+        onWaitingChanged: Qt.callLater(window.moreResults)
         onQueryChanged: {
             if (active && !window.beforeSearch)
                 window.beforeSearch = { page: window.currentPage, tab: window.currentTab, y: window.currentScrollY() }
         }
         onQueryApplied: (wasActive) => window.searchChanged(wasActive)
+    }
+
+    // What was read of the pages not made, no longer so: another language (the
+    // pages' names tell), a plugin installed or removed, a setting changed.
+    onPagesChanged: settingsSearch.forgetAll()
+    Connections {
+        target: window.editor.plugins
+        function onListChanged() { settingsSearch.forget(window.pluginsPage) }
+    }
+    Connections {
+        target: window.editor
+        function onChanged() { settingsSearch.doubt() }
     }
 
     // What the pages read from the window (SettingsPage), and ask of it.
@@ -1111,6 +1205,7 @@ Window {
             return
         }
         settingsSearch.current = null
+        dropWait.restart() // the pages of the results
         const before = beforeSearch
         beforeSearch = null
         if (!wasActive || leavingSearch || !before)
@@ -1156,13 +1251,22 @@ Window {
                 navItemAt(currentPage).forceActiveFocus()
             return
         }
-        const list = results()
-        if (list.length === 0)
+        for (let made = false;; made = true) {
+            const list = results()
+            const at = list.findIndex(result => result.row === settingsSearch.current)
+            const to = at < 0 ? 0 : Math.max(0, Math.min(list.length - 1, at + delta))
+            // Past the last one made, or with a page between that is not: that page first.
+            const waiting = settingsSearch.waiting
+            if (waiting >= 0 && (list.length === 0 || at + delta >= list.length || list[to].row.section.page > waiting) && makeNow(waiting))
+                continue
+            if (list.length === 0)
+                return
+            if (made)
+                layoutNow() // its rows have no place yet
+            settingsSearch.current = list[to].row
+            revealRow(list[to].row)
             return
-        const at = list.findIndex(result => result.row === settingsSearch.current)
-        const to = at < 0 ? 0 : Math.max(0, Math.min(list.length - 1, at + delta))
-        settingsSearch.current = list[to].row
-        revealRow(list[to].row)
+        }
     }
 
     function goToCurrent() {
@@ -1444,9 +1548,9 @@ Window {
             showPage(page, tab >= 0 ? tab : undefined)
         if (!title)
             return
-        loadAllPages() // searchReady now: the row is looked up right after
         programmaticSearch = true
         searchBox.setText(title)
+        lookUpNow()
         Qt.callLater(() => {
             try {
                 if (settingsSearch.current)
@@ -1648,20 +1752,6 @@ Window {
 
     function navItemAt(index) {
         return index === gleaningPage ? gleaningNav : navItems.itemAt(index)?.item ?? null
-    }
-
-    // Theme and language change everything at once; the old look fades out
-    // over the new one instead of snapping.
-    function changeAppearance(change) {
-        if (!SystemTheme.animations || !window.visible || fadeOut.running) {
-            change()
-            return
-        }
-        window.contentItem.grabToImage(result => {
-            snapshot.source = result.url
-            change()
-            fadeOut.restart()
-        })
     }
 
     onVisibleChanged: {
@@ -2028,15 +2118,17 @@ Window {
             warm: window.warm
             onMoved: (delta) => window.moveCurrent(delta)
             onActivated: {
-                if (!window.searchReady && query.length > 0)
-                    window.activatePending = true // gone to once searched
+                if (query !== window.appliedQuery)
+                    window.activatePending = true // gone to once looked up
                 else
                     window.goToCurrent()
             }
             onEscaped: window.clearFocus()
-            // Typed before searchReady: nothing made at once, the page stays as
-            // it is (no 没有找到 meanwhile) until the search can look (fillFast).
-            onQueryChanged: if (query.length === 0) window.activatePending = false
+            onQueryChanged: {
+                if (query.length === 0)
+                    window.activatePending = false
+                window.lookUp()
+            }
         }
 
         Flickable { // scrolls when the window is too low for all the categories
@@ -2280,11 +2372,16 @@ Window {
         contentWidth: width
         contentHeight: page.implicitHeight + 48
         boundsBehavior: Flickable.StopAtBounds
+        // The wheel, the touchpad, the bar and a finger scroll it; the mouse dragged does not:
+        // a key of 结果行按钮 dragged with the hand wandering a little up or down was taken
+        // over, the page scrolled and the key stayed. As Windows' own pages (and Qt's advice).
+        acceptedButtons: Qt.NoButton
         clip: true
         function stopScrolling() {
             wheelScroll.cancel()
             cancelFlick()
         }
+        onContentHeightChanged: Qt.callLater(window.moreResults)
         onContentYChanged: {
             if (wheelScroll.writing || !visible)
                 return
@@ -2342,139 +2439,18 @@ Window {
                 }
             ]
 
-            Column { // nothing fits the words typed
-                id: noResults
-
-                // What it may be instead: a setting of Windows (as the
-                // launcher finds them), such as 蓝牙 or 显示器. Depends on
-                // Theme.dark so place/app icons switch /light <-> /dark live.
-                readonly property var windowsSettings: !visible ? []
-                    : Theme.dark ? window.editor.findWindowsSettings(searchBox.query, 3)
-                                 : window.editor.findWindowsSettings(searchBox.query, 3)
-
+            SettingsNoResults {
                 visible: window.searching && settingsSearch.total === 0
                 width: parent.width
-                spacing: 8
-
-                Text {
-                    width: parent.width
-                    text: qsTr("没有找到“%1”相关的设置").arg(searchBox.query.replace(/\s+/g, " ").trim())
-                    textFormat: Text.PlainText
-                    color: Theme.text
-                    font.pixelSize: Theme.fontTitle
-                    elide: Text.ElideRight
-                }
-                Text {
-                    width: parent.width
-                    text: noResults.windowsSettings.length > 0
-                          ? qsTr("要找的可能是 Windows 的设置：")
-                          : qsTr("换个说法、少输几个字，或者用拼音首字母试试，例如 jtb 找“剪贴板”")
-                    color: Theme.subtext
-                    font.pixelSize: Theme.fontCaption
-                    wrapMode: Text.Wrap
-                }
-                Item {
-                    visible: noResults.windowsSettings.length > 0
-                    width: parent.width
-                    height: windowsList.implicitHeight
-
-                    Hook { // the style's card (Theme.cardPart)
-                        anchors.fill: parent
-                        part: Theme.cardPart
-                        dpr: window.dpr
-                    }
-
-                    Column {
-                        id: windowsList
-                        width: parent.width
-
-                        Repeater {
-                            model: noResults.windowsSettings
-
-                            delegate: Item { // opens it, as the launcher does
-                                id: windowsRow
-
-                                required property int index
-                                required property var modelData
-
-                                width: windowsList.width
-                                height: 52
-
-                                Hook { // under the mouse: the style's highlight (Theme.rowHighlight)
-                                    anchors.fill: parent
-                                    anchors.margins: Theme.edge(window.dpr) // inside the card's border
-                                    part: windowsArea.containsMouse ? Theme.rowHighlight : null
-                                    hovered: true
-                                    role: "panel"
-                                    dpr: window.dpr
-                                }
-                                Hook { // between the rows (Theme.separator)
-                                    x: Theme.edge(window.dpr) // inside the card's border
-                                    width: parent.width - 2 * x
-                                    height: Theme.edge(window.dpr)
-                                    part: windowsRow.index > 0 ? Theme.separator : null
-                                    extra: ({ card: true })
-                                    dpr: window.dpr
-                                }
-                                Item {
-                                    id: windowsIcon
-                                    x: 18
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 24
-                                    height: 24
-
-                                    Image { // whole device pixels, unsmoothed (see ResultRow)
-                                        readonly property real dpr: window.dpr
-                                        readonly property int pixels: Math.round(windowsIcon.width * dpr)
-
-                                        x: 1 / 64
-                                        y: 1 / 64
-                                        width: pixels / dpr
-                                        height: pixels / dpr
-                                        source: windowsRow.modelData.icon
-                                        sourceSize.width: pixels / dpr
-                                        sourceSize.height: pixels / dpr
-                                        smooth: false
-                                        asynchronous: true
-                                        fillMode: Image.PreserveAspectFit
-                                    }
-                                }
-                                Text {
-                                    anchors.left: windowsIcon.right
-                                    anchors.leftMargin: 12
-                                    anchors.right: windowsChevron.left
-                                    anchors.rightMargin: 12
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: windowsRow.modelData.name
-                                    textFormat: Text.PlainText
-                                    color: Theme.text
-                                    font.pixelSize: Theme.fontBody
-                                    elide: Text.ElideRight
-                                }
-                                Glyph {
-                                    id: windowsChevron
-                                    anchors.right: parent.right
-                                    anchors.rightMargin: 18
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    glyph: "\uE76C" // ChevronRight
-                                    size: 14
-                                }
-                                MouseArea {
-                                    id: windowsArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: window.editor.openWindowsSetting(windowsRow.modelData.command)
-                                }
-                            }
-                        }
-                    }
-                }
+                query: window.appliedQuery
+                editor: window.editor
+                dpr: window.dpr
             }
 
             PageSlot {
                 id: generalSlot
                 index: window.generalPage
+                host: settingsContext
                 content: Component { SettingsPage {
                     host: settingsContext
                     parts: ({ proxyRow: proxyRow, rendererRow: rendererRow, indexFolderRow: indexFolderRow })
@@ -3267,6 +3243,8 @@ Window {
             PageSlot {
                 id: keysSlot
                 index: window.keysPage
+                host: settingsContext
+                whole: item !== null && shortcutModel.count >= window.shortcutSections.length
                 content: Component { SettingsPage {
                     host: settingsContext
                     parts: ({ hotkeyRow: hotkeyRow, panelHotkeyRow: panelHotkeyRow, settingsHotkeyRow: settingsHotkeyRow })
@@ -3674,8 +3652,8 @@ Window {
             }
 
             Repeater { // 按键一览: the shortcuts, a section for each group of them
-                // Not made with the page: some 70 rows, a section at a time after the
-                // pages (fillStep), or all at once when that tab is shown (shortcutsWanted).
+                // Not made with the page: some 70 rows, when that tab is shown or
+                // the search finds some of them (shortcutsWanted).
                 model: shortcutModel
 
                 delegate: SettingsSection {
@@ -3756,6 +3734,7 @@ Window {
             PageSlot {
                 id: appearanceSlot
                 index: window.appearancePage
+                host: settingsContext
                 content: Component { SettingsPage {
                     host: settingsContext
                     parts: ({ uiSizeRow: uiSizeRow })
@@ -3793,7 +3772,7 @@ Window {
                                 mode: modelData
                                 label: themeCards.labels[index]
                                 selected: window.editor.theme === modelData
-                                onActivated: if (!selected) window.changeAppearance(() => window.editor.theme = modelData)
+                                onActivated: if (!selected) oldLook.change(() => window.editor.theme = modelData)
                                 Keys.onLeftPressed: themeRepeater.itemAt(Math.max(0, index - 1)).forceActiveFocus()
                                 Keys.onRightPressed: themeRepeater.itemAt(Math.min(2, index + 1)).forceActiveFocus()
                             }
@@ -3830,7 +3809,7 @@ Window {
                                 look: Theme.lookFor(modelData)
                                 label: styleCards.labels[index]
                                 selected: window.editor.uiStyle === modelData
-                                onActivated: if (!selected) window.changeAppearance(() => window.editor.uiStyle = modelData)
+                                onActivated: if (!selected) oldLook.change(() => window.editor.uiStyle = modelData)
                                 Keys.onLeftPressed: styleRepeater.itemAt(Math.max(0, index - 1)).forceActiveFocus()
                                 Keys.onRightPressed: styleRepeater.itemAt(Math.min(styleCards.styles.length - 1, index + 1)).forceActiveFocus()
                                 Keys.onUpPressed: styleRepeater.itemAt(Math.max(0, index - styleCards.columns)).forceActiveFocus()
@@ -4281,7 +4260,7 @@ Window {
                         current: Math.max(0, window.languages.indexOf(window.editor.language))
                         onActivated: (index) => {
                             if (index !== current)
-                                window.changeAppearance(() => window.editor.language = window.languages[index])
+                                oldLook.change(() => window.editor.language = window.languages[index])
                         }
                     }
                 }
@@ -4293,6 +4272,7 @@ Window {
             PageSlot {
                 id: scopeSlot
                 index: window.scopePage
+                host: settingsContext
                 content: Component { SettingsPage {
                     host: settingsContext
                     parts: ({ foldersRow: foldersRow, networkScanRow: networkScanRow, sharesRow: sharesRow, indexAccessRow: indexAccessRow, indexServiceRow: indexServiceRow, nameInput: nameInput, userAppsSection: userAppsSection })
@@ -5672,52 +5652,12 @@ Window {
                             color: Theme.danger
                             font.pixelSize: Theme.fontCaption
                         },
-                        Column {
-                            width: parent.width
-                            spacing: 2
-
-                            Repeater {
-                                model: window.editor.contentFolders
-
-                                delegate: RowLayout {
-                                    id: contentPathRow
-                                    required property int index
-                                    required property string modelData
-
-                                    width: parent.width
-                                    spacing: 8
-
-                                    Glyph {
-                                        glyph: "\uE8B7"
-                                        size: 18
-                                    }
-                                    Text {
-                                        id: contentPathLabel
-                                        Layout.fillWidth: true
-                                        text: contentPathRow.modelData
-                                        textFormat: Text.PlainText
-                                        color: contentFoldersRow.valueFound(text) ? Theme.accent : Theme.text
-                                        font.pixelSize: Theme.fontBody
-                                        elide: Text.ElideMiddle
-
-                                        HoverHandler { id: contentPathHover }
-                                        HoverTip {
-                                            target: contentPathHover.hovered && contentPathLabel.truncated ? contentPathLabel : null
-                                            text: contentPathLabel.text
-                                        }
-                                    }
-                                    FlatButton {
-                                        dpr: window.dpr
-                                        objectName: "removeContentFolder-" + contentPathRow.index
-                                        flat: true
-                                        text: qsTr("移除")
-                                        Accessible.name: qsTr("移除 %1").arg(contentPathRow.modelData)
-                                        onClicked: {
-                                            contentFoldersRow.problem = ""
-                                            window.editor.removeContentFolder(contentPathRow.index)
-                                        }
-                                    }
-                                }
+                        FolderRows {
+                            row: contentFoldersRow
+                            folders: window.editor.contentFolders
+                            onRemoveClicked: (index) => {
+                                contentFoldersRow.problem = ""
+                                window.editor.removeContentFolder(index)
                             }
                         }
                     ]
@@ -5962,6 +5902,7 @@ Window {
             PageSlot {
                 id: resultsSlot
                 index: window.resultsPage
+                host: settingsContext
                 content: Component { SettingsPage {
                     host: settingsContext
                     parts: ({
@@ -5991,7 +5932,7 @@ Window {
                 page: window.resultsPage
                 tab: 0
                 width: parent.width
-                title: qsTr("排序与类型优先级")
+                title: qsTr("排序与优先级")
                 glyph: "\uE8CB"
 
                 SettingRow {
@@ -6054,6 +5995,47 @@ Window {
                             onEditingFinished: {
                                 window.editor.preferredTypes = text
                                 text = Qt.binding(() => window.editor.preferredTypes) // as kept: "EXE,.bat" shows "exe; bat"
+                            }
+                        }
+                    ]
+                }
+
+                SettingRow { // GitHub #784
+                    id: preferredFoldersRow
+                    property string problem: ""
+
+                    objectName: "preferredFoldersRow"
+                    title: qsTr("优先显示的文件夹")
+                    keywords: qsTr("收藏;常用;优先;排在前面;目录;路径;folder;Listary").split(";")
+                    values: window.editor.preferredFolders
+                    tip: qsTr("按“最匹配”排序时生效，搜索框和“打开/另存为”窗口里都一样。名字和输入的一模一样的，和以前搜同样的字打开过的，仍在最前面。在某个文件夹窗口里打字时，先列那个文件夹里的，再列这些文件夹里的")
+                    description: qsTr("搜到的文件里，这些文件夹（包括子文件夹）里的排在前面")
+                    bodyShown: window.editor.preferredFolders.length > 0 || problem.length > 0
+
+                    FlatButton {
+                        dpr: window.dpr
+                        text: qsTr("选择文件夹…")
+                        onClicked: preferredFoldersRow.problem = window.editor.addPreferredFolder()
+                    }
+
+                    body: [
+                        Text {
+                            visible: preferredFoldersRow.problem.length > 0
+                            width: parent.width
+                            text: preferredFoldersRow.problem
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            color: Theme.danger
+                            font.pixelSize: Theme.fontCaption
+                        },
+                        FolderRows {
+                            row: preferredFoldersRow
+                            folders: window.editor.preferredFolders
+                            idle: window.editor.idlePreferredFolders
+                            idleNote: qsTr("不在索引里，暂时不起作用：文件夹不存在、被排除了，或它所在的磁盘没有收录")
+                            onRemoveClicked: (index) => {
+                                preferredFoldersRow.problem = ""
+                                window.editor.removePreferredFolder(index)
                             }
                         }
                     ]
@@ -6174,7 +6156,7 @@ Window {
 
                 SettingRow {
                     title: qsTr("不输入时显示")
-                    unlocks: [recentItemsRow]
+                    unlocks: [recentItemsRow, newestFoldersRow]
                     keywords: qsTr("最近;最近打开;最近修改;最近使用;历史;recent").split(";")
                     description: qsTr("打开搜索框还没输入时列出最近打开或最近修改的项目；底栏也能切换（Ctrl+S）。收藏由下面的开关单独控制")
 
@@ -6212,6 +6194,12 @@ Window {
                     }
                 }
 
+                NewestFoldersRow {
+                    id: newestFoldersRow
+                    shown: window.editor.startList === "modified"
+                    editor: window.editor
+                }
+
                 SettingRow {
                     title: qsTr("任务栏搜索框里的常用应用")
                     keywords: qsTr("常用;常用应用;应用;图标;任务栏;搜索框;收藏;隐藏;关闭;自定义;frequent;apps;taskbar").split(";")
@@ -6232,7 +6220,7 @@ Window {
 
                 SettingRow {
                     sub: true
-                    visible: window.editor.homeAppsHidden > 0
+                    shown: window.editor.homeAppsHidden > 0
                     title: qsTr("已不在常用应用里显示的应用：%1 个").arg(window.editor.homeAppsHidden)
                     keywords: qsTr("常用;常用应用;恢复;隐藏;移除;frequent;apps;restore").split(";")
                     description: qsTr("恢复后，它们打开得多时又会排进常用应用")
@@ -6276,7 +6264,7 @@ Window {
                 }
 
                 SettingRow { // feedback 2026-11-28: more than three lines of icons
-                    visible: window.editor.favoriteTiles // only the icons have lines
+                    shown: window.editor.favoriteTiles // only the icons have lines
                     title: qsTr("收藏图标最多显示行数")
                     keywords: qsTr("收藏;图标;行数;多行;显示更多;滚轮;favorite;icon;rows").split(";")
                     description: qsTr("超出的收藏用滚轮翻看，可填 1–10 行，默认 3 行；屏幕放不下时自动减少")
@@ -6582,7 +6570,7 @@ Window {
 
                 SettingRow {
                     objectName: "logoRightClickRow"
-                    visible: window.editor.searchLogo // nothing to click without it
+                    shown: window.editor.searchLogo // nothing to click without it
                     title: qsTr("右键 Logo 的行为")
                     description: qsTr("“靠上”模式下，展开的搜索面板会居中")
                     keywords: qsTr("右键;Logo;位置;归位;靠上;居中;拖动;logo;position").split(";")
@@ -6670,16 +6658,20 @@ Window {
                     }
                 }
 
-                SettingRow { // feedback 2026-11-26: results gone through one after another
-                    title: qsTr("一直钉住搜索框")
+                SettingRow { // feedback 2026-11-26: results gone through one after another; 官网 9259c3d1: gone once one is opened
+                    id: pinRow
+                    readonly property int choice: !window.editor.keepPinned ? 0 : window.editor.pinnedCloses ? 2 : 1
+                    title: qsTr("钉住搜索框")
                     keywords: qsTr("钉住;一直;保持;不消失;不收起;不关闭;连续打开;Ctrl+T;pin;keep open;stay open").split(";")
-                    description: qsTr("不用每次按 Ctrl+T：打开结果、点别的窗口，搜索框都不收起，按 Esc 才关。适合连着查看好几个结果；Ctrl+T 可以临时取消，Win顺 重新启动后又是钉住的")
+                    description: [qsTr("点别的窗口或打开结果后自动收起；这一次想留住它，按 Ctrl+T"), qsTr("不用每次按 Ctrl+T：打开结果、点别的窗口，搜索框都不收起，按 Esc 才关。适合连着查看好几个结果；Ctrl+T 可以临时取消，Win顺 重新启动后又是钉住的"), qsTr("点别的窗口不收起，从它打开了东西才收起，按 Esc 也能关。想先看看别的窗口再选、选好就不用它了，选这个")][choice]
 
-                    ToggleSwitch {
-                        objectName: "keepPinnedSwitch"
-                        dpr: window.dpr
-                        checked: window.editor.keepPinned
-                        onToggled: (on) => window.editor.keepPinned = on
+                    ScopeTabs {
+                        labels: [qsTr("不钉住"), qsTr("一直钉住"), qsTr("打开后收起")]
+                        current: pinRow.choice
+                        onActivated: (index) => {
+                            window.editor.pinnedCloses = index === 2
+                            window.editor.keepPinned = index !== 0
+                        }
                     }
                 }
 
@@ -6699,7 +6691,7 @@ Window {
                 SettingRow {
                     title: qsTr("打开时切换为英文输入")
                     keywords: qsTr("输入法;英文;字母;中文;拼音首字母;IME;English").split(";")
-                    description: qsTr("中文输入法在搜索框里先用英文，直接打字母和拼音首字母；在框里切回中文照常可用，关掉后恢复原样")
+                    description: qsTr("中文输入法在搜索框里先用英文，直接打字母和拼音首字母；在框里切回中文照常可用，关掉后恢复原样；个别输入法不认这个切换，中文状态下直接打拼音字母也能搜")
 
                     ToggleSwitch {
                         checked: window.editor.englishOnOpen
@@ -7225,6 +7217,7 @@ Window {
             PageSlot {
                 id: integrationSlot
                 index: window.integrationPage
+                host: settingsContext
                 content: Component { SettingsPage {
                     host: settingsContext
                     parts: ({
@@ -7443,7 +7436,7 @@ Window {
                         onToggled: (on) => {
                             // Explorer takes the change when it starts again: at once.
                             window.editor.taskbarWinS = on
-                            if (window.editor.canRestartExplorer)
+                            if (window.editor.canRestartExplorer && !window.editor.winShiftS)
                                 window.editor.restartExplorer()
                         }
                     }
@@ -7464,7 +7457,8 @@ Window {
                                 switch (window.editor.winSState) {
                                 case "waiting": return qsTr("资源管理器重启后生效，下次登录 Windows 时也会自动生效")
                                 case "releasing": return qsTr("资源管理器重启后，Win+S 和 Win+Shift+S 回到 Windows 自带的")
-                                case "failed": return window.editor.taskbarWinS
+                                case "lent": return qsTr("截图用着 Win+Shift+S，Win+S 由 Win顺 转给 Windows 搜索。还给 Windows 时资源管理器会重启")
+                                case "failed": return window.editor.taskbarWinS || window.editor.winShiftS
                                                       ? qsTr("没能修改 Windows 的设置，Win+S 仍是 Windows 搜索")
                                                       : qsTr("没能修改 Windows 的设置，Win+S 和 Win+Shift+S 仍被禁用")
                                 case "blocked": return qsTr("Windows 的 Win+S 和 Win+Shift+S 仍被禁用（可能是旧版 Win顺 或其他软件设置的）")
@@ -7477,7 +7471,7 @@ Window {
                         }
                         FlatButton {
                             dpr: window.dpr
-                            visible: window.editor.winSState === "blocked"
+                            visible: window.editor.winSState === "blocked" || window.editor.winSState === "lent"
                                      || (window.editor.winSState === "failed" && !window.editor.taskbarWinS)
                             text: qsTr("还给 Windows")
                             onClicked: window.editor.giveBackToWindows("S")
@@ -8678,6 +8672,7 @@ Window {
             PageSlot {
                 id: favoritesSlot
                 index: window.favoritesPage
+                host: settingsContext
                 content: Component { SettingsPage {
                     host: settingsContext
                     parts: ({ favoritesSection: favoritesSection, dropPieRow: favoritesSection.dropPieRow,
@@ -8703,6 +8698,7 @@ Window {
             PageSlot {
                 id: clipboardSlot
                 index: window.clipboardPage
+                host: settingsContext
                 content: Component { SettingsPage {
                     host: settingsContext
                     parts: ({
@@ -8889,6 +8885,23 @@ Window {
                     }
                 }
 
+                SettingRow { // GitHub #789
+                    objectName: "clipboardPrivateWindowsRow"
+                    title: qsTr("记录浏览器无痕窗口里的复制")
+                    keywords: qsTr("无痕;隐私;隐身;无痕模式;隐私窗口;浏览器;Chrome;Edge;InPrivate;incognito;private").split(";")
+                    description: window.editor.clipboardPrivateWindows
+                                 ? qsTr("Chrome、Edge 等浏览器的无痕窗口里复制的内容也记进历史；密码管理器里的密码仍然不记")
+                                 : qsTr("现在不记，和 Win+V 一样；打开后，密码管理器里的密码仍然不记")
+                    tip: qsTr("Firefox 的隐私窗口除外：它的复制和密码在剪贴板上一模一样，分不出来，所以一直不记")
+
+                    ToggleSwitch {
+                        objectName: "clipboardPrivateWindowsSwitch"
+                        dpr: window.dpr
+                        checked: window.editor.clipboardPrivateWindows
+                        onToggled: (on) => window.editor.clipboardPrivateWindows = on
+                    }
+                }
+
                 SettingRow {
                     id: clipboardAppsRow
                     title: qsTr("不记录这些程序复制的内容")
@@ -9046,11 +9059,11 @@ Window {
                     }
                 }
 
-                SettingRow { // a link's preview reads its page: the title, what it says of itself (GitHub #573)
-                    title: qsTr("预览链接时读取网页标题")
+                SettingRow { // links by their page's title, which the preview reads (GitHub #573, #804)
+                    title: qsTr("链接显示网页标题")
                     keywords: qsTr("链接;网址;网页;标题;摘要;简介;联网;预览;link;url;title;summary").split(";")
                     description: window.editor.clipboardLinkTitles
-                                 ? qsTr("看链接的预览时访问这个网址，显示网页的标题和简介，之后列表里也按标题显示")
+                                 ? qsTr("列表里显示网页标题和网址；看预览时访问这个网址，读出标题和简介")
                                  : qsTr("不访问链接的网址，列表和预览只显示网址")
                     tip: qsTr("只在你看某条链接的预览时才访问它，复制时不会。读到的标题也能被搜索找到")
 
@@ -10175,6 +10188,7 @@ Window {
             PageSlot {
                 id: pluginsSlot
                 index: window.pluginsPage
+                host: settingsContext
                 content: Component { SettingsPage {
                     host: settingsContext
                     parts: ({ pluginsSection: pluginsSection, pluginGallerySection: pluginGallerySection, pluginDevSection: pluginDevSection })
@@ -10236,6 +10250,7 @@ Window {
             PageSlot {
                 id: aiSlot
                 index: window.aiPage
+                host: settingsContext
                 content: Component { SettingsPage {
                     host: settingsContext
                     parts: ({ cliRow: aiCommandLineSection.cliRow })
@@ -10275,6 +10290,7 @@ Window {
             PageSlot {
                 id: guideSlot
                 index: window.guidePage
+                host: settingsContext
                 content: Component { GuidePage {
                     host: settingsContext
                     editor: window.editor
@@ -10289,6 +10305,7 @@ Window {
             PageSlot {
                 id: healthSlot
                 index: window.healthPage
+                host: settingsContext
                 content: Component { HealthPage {
                     host: settingsContext
                     editor: window.editor
@@ -10454,24 +10471,11 @@ Window {
         Component.onCompleted: window.frame.addPopup(newWorkDialog)
     }
 
-    Image { // the window as it looked before a theme or language change, fading out (see changeAppearance)
-        id: snapshot
+    FadingLook { // the window as it looked before a theme or language change
+        id: oldLook
         z: 2
         anchors.fill: parent
-        visible: fadeOut.running
-        cache: false
-        smooth: true
-
-        NumberAnimation {
-            id: fadeOut
-            target: snapshot
-            property: "opacity"
-            from: 1
-            to: 0
-            duration: 260
-            easing.type: Easing.InOutQuad
-            onFinished: snapshot.source = "" // the picture's memory
-        }
+        content: window.contentItem
     }
 
     UiSizeToast {

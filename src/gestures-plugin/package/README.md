@@ -14,13 +14,14 @@
 - **屏幕分区**：同一个手势在屏幕四个角上画可以做不同的事，比如只在右下角画圈才关机。角上的范围是屏幕宽、高各五分之一。
 - **触发角**：把鼠标推到屏幕角落停一下就执行，停多久可以在设置窗口“角落和屏幕边”一页调（默认 0.15 秒，手滑容易碰到就调长，#651）；**摩擦边**：在屏幕边上来回蹭几下就执行。只算屏幕的外边缘，两块屏幕相接的地方不算。默认都没设置。
 - **贴着屏幕边滚滚轮**（2.4.0，#570）：把鼠标推到屏幕边上顶住，再滚滚轮，滚一格做一次，每条边的向上滚、向下滚各设一个动作，比如左边调音量、右边调亮度、上边切换标签页。顶住的时候那条边上亮起一小段，表示这里的滚轮现在归手势；离开边缘哪怕几个像素，滚轮就照常滚页面。按着 Ctrl、Alt、Shift、Win 或鼠标键时不算，全屏的程序和排除名单里的程序里也不算。在设置窗口“角落和屏幕边”一页下面设置，默认都没设置。
-- **按住手势键滚滚轮**：默认切换上一个、下一个标签页；滚过滚轮，松开按键不弹菜单。不同的手势键可以设不同的动作，也可以搭配 Ctrl、Shift、Alt 修饰键组合单独绑定动作（#769）。
+- **按住手势键滚滚轮**：默认切换上一个、下一个标签页；滚过滚轮，松开按键不弹菜单。按下后约 1 秒内开始滚就行，不用先动一下鼠标（#769）；开始滚以后，中间停多久都行。不同的手势键可以设不同的动作，也可以搭配 Ctrl、Shift、Alt 修饰键组合单独绑定动作（#769）。
 - **每个程序单独设置**：某个手势只在某个程序里换成别的动作，或设成“什么都不做”在那里关掉它。
-- **动作**：后退、前进、刷新、回到顶部、到底部；新建、关闭、重新打开、切换标签页；关闭、最小化、最大化、置顶窗口，显示桌面、任务视图、切到上一个窗口、这个程序里不用手势（排除当前程序）；复制、剪切、粘贴、撤销、重做、全选，网页搜索、用 Win顺 搜、翻译、生成二维码；鼠标左键、右键、中键单击，后退键、前进键，滚轮上下一格或五格（在手势起笔的地方做；贴着屏幕边滚时，边上是空的桌面，就滚前面那个窗口）；打开 Win顺 搜索框，截图、贴图、识别文字；静音、音量、亮度、播放暂停、上一首下一首；锁屏、关闭屏幕、睡眠、关机、重启、注销。也可以按任意组合键、打开文件夹或程序、打开网址、运行命令、输入一段文字。
+- **动作**：后退、前进、刷新、回到顶部、到底部；新建、关闭、重新打开、切换标签页；关闭、最小化、最大化、置顶窗口，显示桌面、任务视图、切到上一个窗口、这个程序里不用手势（排除当前程序）；复制、剪切、粘贴、撤销、重做、全选，网页搜索、用 Win顺 搜、翻译、生成二维码、大写金额；鼠标左键、右键、中键单击，后退键、前进键，滚轮上下一格或五格（在手势起笔的地方做；贴着屏幕边滚时，边上是空的桌面，就滚前面那个窗口）；打开 Win顺 搜索框，截图、贴图、识别文字；静音、音量、亮度、播放暂停、上一首下一首；锁屏、关闭屏幕、睡眠、关机、重启、注销。也可以按任意组合键、打开文件夹或程序、打开网址、运行命令、输入一段文字。
 - **打开下载文件夹这类**：“打开文件夹或程序…”里下载、桌面、文档、此电脑、回收站点一下就设好；别的文件夹、文件、程序可以选或直接写。
 - **运行命令**（要 Win顺 0.85.0）：和在“运行”框（Win+R）里输入一样，比如 `ipconfig /all`、`D:\脚本\备份.bat`，命令行的结果留在窗口里；可以选“不显示窗口”“以管理员身份运行”。
 - **用选中的文字**：网址和命令里写 `{query}`，执行时换成选中的文字，比如 `https://search.bilibili.com/all?keyword={query}`、`ping {query}`。要经过命令提示符而选中的文字里有 `& | < > %` 这类符号时不运行。
 - **生成二维码**：选中一段文字画手势，指针旁出现它的二维码，手机一扫就拿到；点一下复制二维码图片。
+- **大写金额**：选中数字金额（如 `123.02`、`¥1,234.50`）后点划词工具条按钮、画手势或按快捷键，自动转成人民币财务大写（如 `壹佰贰拾叁元零贰分`）并直接复制到剪贴板，指针旁同步显示结果便于核对；可在「选中文字时」把“大写金额”加进划词工具条。
 - **截图、贴图、识别文字**（要装“截图与录屏”插件和 Win顺 0.85.0）：画一下就框选截图；或把刚复制的图钉在屏幕上（剪贴板里没有图就贴最近一次截图）；或框一块屏幕，里面的字直接复制。
 - **关闭屏幕不让电脑睡眠**（#636）：有些笔记本（“现代待机”机型）一关屏幕整台电脑就睡了，正在放的东西跟着停。在这种电脑上，“关闭屏幕”改为全屏变黑，电脑和播放照常，动一下鼠标或按任意键恢复。别的电脑照旧是真的关屏。
 - **Alt + 中键拖动移动窗口**（#717）：在“常规”页打开后，按住 Alt 和鼠标中键在窗口任意位置拖动，窗口跟着走，没有标题栏的窗口也能挪开；最大化的先还原。只点一下不拖，仍是原来的点击。排除名单里的程序、全屏的程序、桌面和任务栏不受影响。不少 3D 软件用 Alt + 中键转视角，打开前可以先把它们加进排除名单。默认关着。
@@ -105,7 +106,7 @@ A resident C++ plugin from the plugin library (Settings → Plugins → Plugin l
 - **Screen corners for gestures**: the same gesture can do something else when drawn in a corner of the screen (a fifth of its width and height), e.g. a circle in the bottom right shuts down.
 - **Hot corners and rubbed edges**: push the pointer into a corner and rest a moment, or rub it back and forth along an edge. How long to rest can be set on the “Corners and edges” page (0.15 s by default; longer if a slip of the hand keeps hitting a corner, #651). Only the outer edges of the desktop count. Off by default.
 - **The wheel at a screen edge** (2.4.0, #570): push the pointer against a side of the screen and turn the wheel; each notch does the action set for that side and direction (the volume on the left, the brightness on the right, tabs at the top). A short bar lights up on that side while the pointer is against it; a few pixels away the wheel scrolls as always. Not with Ctrl, Alt, Shift, Win or a mouse button held, nor in full-screen or excluded programs. Set on the “Corners and edges” page; off by default. New actions: brightness up and down, for the screen the pointer is on (a laptop's own panel directly, another monitor over DDC/CI when it has it turned on).
-- **Gesture button + wheel**: previous / next tab by default; no menu on release after the wheel was used. Each gesture button can have its own.
+- **Gesture button + wheel**: previous / next tab by default; no menu on release after the wheel was used. Start turning it within about a second of the press; the pointer need not move first (#769). Each gesture button can have its own.
 - **Per program**: a gesture can do something else in one program, or nothing there.
 - **Programs left alone** (#651): a program on the “programs left alone” list has no gestures, and by default no corners and edges either; turn on “Corners and edges still work in those programs” (General page) to leave only the mouse buttons plain there (the right button stays Photoshop's, the volume at the screen's edge still works). To leave the program in front alone without opening the settings, give a gesture, corner, edge or shortcut the action “No gestures in this program” (under Window) and do it in that program: it joins the list, and the note says where to take it back.
 - **Actions**: page, tab, window (including “No gestures in this program”), text, WinShun, media and system actions (lock, screen off, sleep, shut down, restart, sign out), any keys, open a folder, program or address, run a command, or type some text.

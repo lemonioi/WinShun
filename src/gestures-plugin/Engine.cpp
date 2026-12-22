@@ -1,5 +1,7 @@
 #include "Engine.h"
 
+#include "ChineseAmount.h"
+
 #include <shellscalingapi.h>
 
 #include <algorithm>
@@ -22,6 +24,7 @@ constexpr WORD kMaskKey = 0xE8; // unassigned VK: breaks bare Alt/Win/Shift rele
 constexpr ULONG_PTR kTouchMask = 0xFFFFFF00; // mouse messages made from touch or a pen
 constexpr ULONG_PTR kTouchSignature = 0xFF515700;
 constexpr UINT kHoldMs = 350; // held still this long: the press goes through
+constexpr UINT kWheelHoldMs = 850; // ... this much longer where the wheel is set for it (SessionResult::longHold, #769)
 constexpr int kStartDistance = 6; // logical pixels moved: a gesture
 constexpr int kStroke = 24; // logical pixels along a direction: it counts
 constexpr UINT kSelectionWaitMs = 250; // let go before the selection is known: waited for this long at most
@@ -263,6 +266,7 @@ BarButton barButton(const Rule& rule, bool chinese)
         case Builtin::FindInWinShun: set(BarIcon::Find, L"找文件", L"Find"); break;
         case Builtin::Translate: set(BarIcon::Translate); break;
         case Builtin::QrCode: set(BarIcon::QrCode, L"二维码", L"QR code"); break;
+        case Builtin::ChineseAmount: set(BarIcon::ChineseAmount, L"大写金额", L"RMB"); break;
         default: break;
         }
         break;
@@ -850,7 +854,7 @@ void Engine::applySessionResult(const SessionResult& res, POINT at, Modifiers wh
     if (res.cancelBefore)
         ::PostMessageW(m_window, kCancel, 0, 0);
     if (res.startHoldTimer)
-        m_holdTimer = ::SetTimer(nullptr, 0, kHoldMs, nullptr);
+        m_holdTimer = ::SetTimer(nullptr, 0, res.longHold ? kWheelHoldMs : kHoldMs, nullptr);
     if (res.startBeforeMove) {
         auto* payload = new StartPayload {m_down, m_under, res.button, m_modifiers};
         if (!::PostMessageW(m_window, kStart, 0, reinterpret_cast<LPARAM>(payload)))
@@ -2478,6 +2482,7 @@ void Engine::performBuiltin(Builtin builtin, const Target& target)
         textAction(builtin, target);
         break;
     case Builtin::QrCode: showQrCode(target); break;
+    case Builtin::ChineseAmount: copyChineseAmount(target); break;
     case Builtin::Search: m_options.showSearch(); break;
     case Builtin::Screenshot:
     case Builtin::PinPicture:
@@ -2578,6 +2583,36 @@ void Engine::showQrCode(const Target& target)
             note(at, NoteIcon::Info, zh ? L"没能复制：剪贴板正被别的程序占用" : L"Not copied: another program holds the clipboard");
     });
     m_bubbleShown = m_cards.bubbleShown();
+}
+
+// Converts the selected numeric amount to Chinese financial uppercase RMB,
+// copies it straight to the clipboard, and flashes the full result by the
+// pointer so the user can verify every character before pasting.
+void Engine::copyChineseAmount(const Target& target)
+{
+    const bool zh = shared()->look.chinese;
+    const winshun::ChineseAmountResult res = winshun::toChineseAmount(utf8(target.words));
+    if (!res.ok()) {
+        std::wstring msg;
+        switch (res.error) {
+        case winshun::ChineseAmountError::TooManyDecimals:
+            msg = zh ? L"最多支持两位小数（分）" : L"Amounts support at most two decimal places";
+            break;
+        case winshun::ChineseAmountError::TooLarge:
+            msg = zh ? L"金额超出支持范围" : L"Amount is too large to convert";
+            break;
+        case winshun::ChineseAmountError::Invalid:
+        case winshun::ChineseAmountError::None:
+            msg = zh ? L"选中的文字不是有效金额" : L"Selected text is not a valid amount";
+            break;
+        }
+        m_cards.flash(target.at, NoteIcon::Info, {}, msg, 2000);
+        return;
+    }
+    const std::wstring upper = fromUtf8(res.text);
+    if (m_options.copy)
+        m_options.copy(upper);
+    m_cards.flash(target.at, NoteIcon::Check, zh ? L"已复制 · " : L"Copied · ", upper, 2400);
 }
 
 // Searched, found or translated: the words selected where the gesture was

@@ -703,6 +703,14 @@ void SettingsEditor::setKeepPinned(bool on)
     commit();
 }
 
+void SettingsEditor::setPinnedCloses(bool on)
+{
+    if (m_settings.pinnedCloses == on)
+        return;
+    m_settings.pinnedCloses = on;
+    commit();
+}
+
 void SettingsEditor::setReopenWhereLeft(bool on)
 {
     if (m_settings.reopenWhereLeft == on)
@@ -3526,6 +3534,14 @@ void SettingsEditor::setClipboardImages(bool on)
     commit();
 }
 
+void SettingsEditor::setClipboardPrivateWindows(bool on)
+{
+    if (m_settings.clipboardPrivateWindows == on)
+        return;
+    m_settings.clipboardPrivateWindows = on;
+    commit();
+}
+
 void SettingsEditor::setClipboardCopySound(bool on)
 {
     if (m_settings.clipboardCopySound == on)
@@ -5717,6 +5733,7 @@ void SettingsEditor::refreshOnReturnAsync(bool full, bool knownPlaces)
         std::vector<unc::Known> knownShares;
         std::vector<wsl::Distribution> knownWsl;
         std::vector<Settings::KnownFolder> knownFolders;
+        std::vector<receivedfolders::Found> receivedFolders;
     };
 
     QThreadPool::globalInstance()->start([guard = QPointer<SettingsEditor>(this), full, knownPlaces, button, arkeProg,
@@ -5750,6 +5767,7 @@ void SettingsEditor::refreshOnReturnAsync(bool full, bool knownPlaces)
             snap.opus = probeOpusFolderMenu(opusLeft, opusMiddle);
         }
         if (full) {
+            snap.receivedFolders = receivedfolders::in(Settings::localDocuments());
             snap.hasMcp = true;
             snap.mcpClients = mcpclients::toVariant(mcpclients::detect());
             snap.mcpRelayPath = mcpclients::relayPath();
@@ -5778,10 +5796,12 @@ void SettingsEditor::refreshOnReturnAsync(bool full, bool knownPlaces)
                     guard->applyDoubleCtrlClash(snap.powerToysCtrl, snap.pulseCtrl);
                 if (snap.hasOpus)
                     guard->applyOpusFolderMenu(snap.opus.state, snap.opus.taken, snap.opus.running);
-                if (snap.hasMcp)
+                if (snap.hasMcp) {
+                    guard->setReceivedFolders(std::move(snap.receivedFolders));
                     guard->applyMcpClients(std::move(snap.mcpClients), std::move(snap.mcpRelayPath));
-                else if (snap.hasSkill)
+                } else if (snap.hasSkill) {
                     guard->applySkillState(snap.skillFile, snap.skillThere);
+                }
                 if (snap.hasKnownPlaces) {
                     guard->applyKnownPlaces(std::move(snap.knownShares), std::move(snap.knownWsl),
                         std::move(snap.knownFolders));
@@ -5829,8 +5849,10 @@ void SettingsEditor::applyKnownPlaces(std::vector<unc::Known> shares, std::vecto
     m_knownFolders = std::move(folders);
     if (knownShares() != prevShares || wslFolders() != prevDistros)
         emit sharesChanged();
-    if (commonFolders() != prevCommon)
+    if (commonFolders() != prevCommon) {
         emit foldersChanged();
+        emit changed(); // newestFolderOffers
+    }
 }
 
 void SettingsEditor::refreshKnownPlaces()

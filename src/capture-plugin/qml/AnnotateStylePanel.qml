@@ -18,6 +18,8 @@ Item {
     // The eyedropper and the colour it took: not on the presenter's live
     // desktop, where there is no picture to take a colour from (#189).
     property bool picker: true
+    // The width there is for it, logical px: on a narrow screen (1920 px at 175 %) the outline's name gives way.
+    property real room: Infinity
     // In a pin's editing window (GitHub #343) the window is the card: no card of its own.
     property bool flat: false
     // HoverTip's `host`: a tip with no room in a short window goes into one of its own.
@@ -61,6 +63,7 @@ Item {
     // The text's outline: not for words on a box. While the colour button
     // beside it is on, the colour row below picks the outline's colour.
     readonly property bool showStroke: p.stroke !== undefined && p.boxed !== true
+    readonly property bool tiled: p.tiled === true // the words are a watermark (#805)
     readonly property bool strokeOn: showStroke && p.stroke > 0
     property bool strokeMode: false
     readonly property bool strokeColors: strokeMode && strokeOn
@@ -95,6 +98,18 @@ Item {
     }
     function clampStep(current, delta, lo, hi) {
         return Math.max(lo, Math.min(hi, current + delta))
+    }
+    // What a click on an opacity's number goes to: the preset after it, or from between two the next one along.
+    function nextPreset(list, value) {
+        const at = list.indexOf(value)
+        if (at >= 0)
+            return list[(at + 1) % list.length]
+        const down = list.length > 1 && list[0] > list[1]
+        for (const v of list) {
+            if (down ? v < value : v > value)
+                return v
+        }
+        return list[0]
     }
     // The words and marks on a swatch of the user's colour: dark on yellow and
     // white, where white would not show (annot::inkOn); white elsewhere.
@@ -188,6 +203,18 @@ Item {
             onWheeled: () => panel.change({taperedArrow: !checked})
         }
         WordButton {
+            objectName: "doubleArrowButton"
+            visible: panel.p.doubleArrow !== undefined
+            words: qsTr("双向")
+            tip: qsTr("双向箭头：两头都有箭头")
+            checked: panel.p.doubleArrow === true
+            Accessible.checkable: true
+            Accessible.checked: checked
+            Accessible.onPressAction: clicked()
+            onClicked: panel.change({doubleArrow: !checked})
+            onWheeled: () => panel.change({doubleArrow: !checked})
+        }
+        WordButton {
             objectName: "endBarsButton"
             visible: panel.p.endBars !== undefined
             words: qsTr("尺寸线")
@@ -219,8 +246,9 @@ Item {
         Row {
             visible: panel.redact
             Repeater {
-                model: [["mosaic", qsTr("马赛克"), ""], ["blur", qsTr("模糊"), ""], ["solid", qsTr("纯色"), ""],
-                    ["smooth", qsTr("抹平"), qsTr("用四周的底色盖住，像擦掉了一样")]]
+                model: [["mosaic", qsTr("马赛克"), ""],
+                    ["blur", qsTr("模糊"), qsTr("把画面糊开，还看得出大概的颜色；密码、证件号请用马赛克或纯色")],
+                    ["solid", qsTr("纯色"), ""], ["smooth", qsTr("抹平"), qsTr("用四周的底色盖住，像擦掉了一样")]]
                 delegate: WordButton {
                     required property var modelData
                     words: modelData[1]
@@ -417,6 +445,15 @@ Item {
             }
         }
 
+        OpacityButton { // the stroke's, beside its width (#793)
+            objectName: "strokeOpacity"
+            visible: panel.p.opacity !== undefined
+            value: panel.p.opacity ?? 100
+            presets: panel.p.opacities ?? []
+            tip: qsTr("不透明度 %1%（点一下换一档，滚轮微调）").arg(value)
+            onChosen: (percent) => panel.change({opacity: percent})
+        }
+
         Separator { visible: panel.showLineStyle }
         Row { // line style: solid, dashed, dotted (Rect, Ellipse, Line, Arrow; #625)
             visible: panel.showLineStyle
@@ -543,6 +580,14 @@ Item {
                     }
                 }
             }
+            OpacityButton { // the light fill's (#793); touched while there is none, that fill is what is wanted
+                objectName: "fillOpacity"
+                active: panel.p.fill === "soft"
+                value: panel.p.fillOpacity ?? 20
+                presets: panel.p.fillOpacities ?? []
+                tip: qsTr("浅色填充的不透明度 %1%（点一下换一档，滚轮微调）").arg(value)
+                onChosen: (percent) => panel.change({fill: "soft", fillOpacity: percent})
+            }
         }
 
         Separator { visible: panel.showSizes }
@@ -587,6 +632,7 @@ Item {
             }
             PanelButton {
                 id: boxButton
+                visible: !panel.tiled
                 checked: panel.p.boxed === true
                 tip: qsTr("底框")
                 onClicked: panel.change({boxed: !boxButton.checked})
@@ -615,7 +661,10 @@ Item {
         Separator { visible: panel.showStroke }
         Row { // the outline: none, thin, medium, thick; then its colour
             visible: panel.showStroke
-            WordLabel { words: qsTr("描边") }
+            WordLabel {
+                visible: panel.room >= 1200
+                words: qsTr("描边")
+            }
             Repeater {
                 model: [[0, qsTr("无边"), qsTr("文字不描边")]].concat(panel.p.strokes !== undefined
                     ? panel.p.strokes.map((w, i) => [w, [qsTr("细"), qsTr("中"), qsTr("粗")][Math.min(i, 2)], qsTr("描边 %1").arg(w)]) : [])
@@ -645,6 +694,53 @@ Item {
                     border.width: 1
                     border.color: strokeColorButton.checked ? strokeColorButton.foreground : Theme.windowEdge
                 }
+            }
+        }
+
+        // The words over the whole picture (#805); not on the presenter's live desktop, which is no picture.
+        Separator { visible: tiledRow.visible }
+        Row {
+            id: tiledRow
+            visible: panel.p.tiled !== undefined && panel.picker
+            WordButton {
+                objectName: "tiledButton"
+                words: qsTr("水印")
+                tip: panel.tiled ? qsTr("改回一处文字") : qsTr("文字斜着铺满整张图，下次一点就用上次的字")
+                checked: panel.tiled
+                Accessible.checkable: true
+                Accessible.checked: checked
+                Accessible.onPressAction: clicked()
+                onClicked: panel.change({tiled: !panel.tiled})
+            }
+            OpacityButton {
+                objectName: "tileOpacity"
+                visible: panel.tiled
+                value: panel.p.tileOpacity ?? 30
+                presets: panel.p.tileOpacities ?? []
+                tip: qsTr("水印的不透明度 %1%（点一下换一档，滚轮微调）").arg(value)
+                onChosen: (percent) => panel.change({tileOpacity: percent})
+            }
+            NumberButton {
+                objectName: "tileAngle"
+                visible: panel.tiled
+                pattern: qsTr("倾斜 %1°")
+                widest: "-90"
+                value: panel.p.tileAngle ?? 30
+                presets: panel.p.tileAngles ?? []
+                tip: qsTr("文字的倾斜角度（点一下换一档，滚轮微调）")
+                onChosen: (degrees) => panel.change({tileAngle: degrees})
+                onWheeled: (step) => panel.change({tileAngle: panel.clampStep(value, step * 5, -90, 90)})
+            }
+            NumberButton {
+                objectName: "tileGap"
+                visible: panel.tiled
+                pattern: qsTr("间距 %1")
+                widest: "400"
+                value: panel.p.tileGap ?? 60
+                presets: panel.p.tileGaps ?? []
+                tip: qsTr("两处文字隔多远（点一下换一档，滚轮微调）")
+                onChosen: (gap) => panel.change({tileGap: gap})
+                onWheeled: (step) => panel.change({tileGap: panel.clampStep(value, step * 10, 10, 400)})
             }
         }
 
@@ -981,6 +1077,71 @@ Item {
             anchors.verticalCenterOffset: wordButton.markOffsetY
             text: wordButton.words
             color: wordButton.foreground
+            font.pixelSize: Theme.fontCaption
+        }
+    }
+
+    // A number with its name on it: a click goes to the next preset, the wheel is the caller's. As wide as
+    // with its longest number, so that nothing moves while the wheel turns.
+    component NumberButton: WordButton {
+        id: numberButton
+
+        property string pattern
+        property string widest
+        property int value: 0
+        property var presets: []
+
+        signal chosen(int number)
+
+        words: pattern.arg(value)
+        width: Math.max(panel.cellWidth, Math.ceil((widestWords.advanceWidth + 2 * panel.textPad) / 4) * 4)
+        onClicked: chosen(panel.nextPreset(presets, value))
+
+        TextMetrics {
+            id: widestWords
+            text: numberButton.pattern.arg(numberButton.widest)
+            font.pixelSize: Theme.fontCaption
+        }
+    }
+
+    // An opacity: a click goes to its next preset, the wheel by 5 %. Always as
+    // wide as at 100 %, so that nothing moves while the wheel turns.
+    component OpacityButton: PanelButton {
+        id: opacityButton
+
+        property int value: 100
+        property var presets: []
+        property bool active: true // what it sets shows now; else a click puts the number it has to use
+        readonly property color ink: active ? foreground : Theme.subtext
+        readonly property int gap: 4
+
+        signal chosen(int percent)
+
+        width: Math.ceil((panel.layerGlyph + gap + widestPercent.advanceWidth + 2 * panel.textPad) / 4) * 4
+        onClicked: chosen(active ? panel.nextPreset(presets, value) : value)
+        onWheeled: (step) => chosen(panel.clampStep(value, step * 5, 10, 100))
+
+        TextMetrics {
+            id: widestPercent
+            text: "100%"
+            font.pixelSize: Theme.fontCaption
+        }
+        Glyph {
+            id: opacityGlyph
+            x: panel.snap((opacityButton.width - panel.layerGlyph - opacityButton.gap - percentText.implicitWidth) / 2)
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: opacityButton.markOffsetY
+            iconName: "drop-half"
+            size: panel.layerGlyph
+            color: opacityButton.ink
+        }
+        Text {
+            id: percentText
+            x: opacityGlyph.x + panel.layerGlyph + opacityButton.gap
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: opacityButton.markOffsetY
+            text: opacityButton.value + "%"
+            color: opacityButton.ink
             font.pixelSize: Theme.fontCaption
         }
     }

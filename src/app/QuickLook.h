@@ -2,8 +2,10 @@
 
 #include "SpacePreview.h"
 
+#include <QJsonObject>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
@@ -79,6 +81,8 @@ public:
         HoldFileKeys = 2, // Delete, F2: the file is let go of first
         HoldCopy = 4, // Ctrl+C: text is picked in the preview
         HoldSelectAll = 8, // Ctrl+A: text or Markdown is shown in the preview (GitHub #755)
+        HoldScroll = 16, // Ctrl+J/K/N/P/U/D, Ctrl+arrows/PgUp/PgDn/Home/End: scroll/page preview (#795)
+        HoldZoom = 32, // Ctrl++ / Ctrl+= / Ctrl+- / Ctrl+0: zoom picture preview (#795)
     };
     void heldKey(unsigned vk);
     void holdKeys(); // on foreground changes too: never hold another program's keys
@@ -86,8 +90,10 @@ public:
     bool isShowing() const; // up, or about to be
     bool hasText() const; // showing selectable text or Markdown
     bool hasTextPicked() const;
-    bool holdsFile() const; // a video or a document: the file is still open
+    bool holdsFile() const; // a video, a sound or a document: the file is still open
     bool singleColumn() const; // the list shown is single-column (Details / Content; #762)
+    bool canScroll() const; // scrollable/pageable preview content (#795)
+    bool canZoom() const; // zoomable picture preview (#795)
 
     bool hint() const { return m_hint; }
     Q_INVOKABLE void dismissHint();
@@ -107,13 +113,15 @@ signals:
 
 private:
     void look(); // asks what is selected now
-    void looked(quint64 session, std::optional<explorerselection::Item> item, int tookMs = 0);
+    void looked(quint64 session, std::optional<explorerselection::Item> item, int tookMs = 0, bool unanswered = false);
     void watch(); // while open: what is in front, what is selected
     void watchOpus(); // ... in Directory Opus
     bool externalInFront() const;
     void stepSelection(unsigned vk);
     void typeAfterClosing(unsigned vk);
+    bool giveSpaceBack();
     void countForHint();
+    void journal(const QString& step, QJsonObject details = {});
 
     const QString m_stateFile;
     std::unique_ptr<FilePreview> m_preview;
@@ -124,6 +132,7 @@ private:
     bool m_waiting = false; // opened, not yet told what is selected
     bool m_looking = false; // asked, no answer yet
     bool m_lookAgain = false;
+    int m_afterSpace = 0; // giveSpaceBack: how often it was asked since
     bool m_buttonWasDown = false; // watchOpus: a click, once the button is up
     bool m_hint = false;
     bool m_pinned = false; // togglePin, until closed
@@ -135,6 +144,7 @@ private:
     bool m_folders = true; // setSkipped
     QStringList m_skipTypes;
     unsigned m_held = 0; // HeldKeys, as last told
+    QStringList m_journaled; // journal(): the steps told this run
     // Used and let go on the worker's thread. The worker last: its thread is
     // joined before anything it reports to goes.
     std::shared_ptr<explorerselection::Reader> m_reader;

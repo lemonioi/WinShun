@@ -771,6 +771,23 @@ void PinWindow::setZoom(double zoom, QPoint cursor)
     render();
 }
 
+void PinWindow::setOpacity(double opacity)
+{
+    const int least = leastAlpha();
+    m_opacity = std::clamp(opacity, 0.1, 1.0);
+    if (shownImage().hasAlphaChannel() && leastAlpha() != least)
+        render(); // its clear places stay the pin's at this opacity too (copySeeThrough)
+    else
+        present();
+    // The percent shows at the ends too, where the notch changes nothing.
+    if (m_form == PinForm::Full) {
+        showHint(QCoreApplication::translate("ws::capture::PinWindow", "透明度 %1%")
+                     .arg(static_cast<int>(std::lround(m_opacity * 100))),
+            kHintHoldMs);
+        syncPills();
+    }
+}
+
 void PinWindow::moveTo(QPoint origin)
 {
     if (origin == m_origin || !m_hwnd)
@@ -908,6 +925,14 @@ void PinWindow::setGroupHidden(bool hidden)
     if (m_groupHidden == hidden)
         return;
     m_groupHidden = hidden;
+    applyVisibility();
+}
+
+void PinWindow::setPutAway(bool away)
+{
+    if (m_putAway == away)
+        return;
+    m_putAway = away;
     applyVisibility();
 }
 
@@ -1781,18 +1806,7 @@ LRESULT PinWindow::handle(UINT message, WPARAM wParam, LPARAM lParam)
         if (steps == 0)
             return 0;
         if (GET_KEYSTATE_WPARAM(wParam) & MK_CONTROL) {
-            const int least = leastAlpha();
-            m_opacity = nextOpacity(m_opacity, steps);
-            if (shownImage().hasAlphaChannel() && leastAlpha() != least)
-                render(); // its clear places stay the pin's at this opacity too (copySeeThrough)
-            else
-                present();
-            if (m_form == PinForm::Full) {
-                showHint(QCoreApplication::translate("ws::capture::PinWindow", "透明度 %1%")
-                             .arg(static_cast<int>(std::lround(m_opacity * 100))),
-                    kHintHoldMs);
-                syncPills();
-            }
+            setOpacity(nextOpacity(m_opacity, steps));
         } else if (m_form == PinForm::Full) {
             const QPoint cursor(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)); // screen, physical
             setZoom(nextZoom(m_zoom, steps, maxZoom(fullSize(), kZoomBudget), minZoom()), cursor);
@@ -1876,6 +1890,10 @@ LRESULT PinWindow::handle(UINT message, WPARAM wParam, LPARAM lParam)
             case KeyAction::PinHang: // as the menu: in any form
                 if (m_host.hang)
                     m_host.hang(this);
+                break;
+            case KeyAction::PinCollage: // the same
+                if (m_host.collage)
+                    m_host.collage(this);
                 break;
             case KeyAction::PinCollapseEdge:
                 if (m_form == PinForm::Full)

@@ -435,6 +435,10 @@
 <context>
     <name>AiSettings</name>
     <message>
+        <source>最近修改只看这些文件夹</source>
+        <translation>Recently modified: only these folders</translation>
+    </message>
+    <message>
         <source>悬停预览</source>
         <translation>Preview on hover</translation>
     </message>
@@ -951,6 +955,22 @@
         <translation>Interface style</translation>
     </message>
     <message>
+        <source>节日装饰</source>
+        <translation>Seasonal decorations</translation>
+    </message>
+    <message>
+        <source>完整节日主题</source>
+        <translation>Full holiday theme</translation>
+    </message>
+    <message>
+        <source>圣诞节</source>
+        <translation>Christmas</translation>
+    </message>
+    <message>
+        <source>春节</source>
+        <translation>Spring Festival</translation>
+    </message>
+    <message>
         <source>精修原生</source>
         <translation>Refined native</translation>
     </message>
@@ -1135,6 +1155,10 @@
         <translation>File types shown first</translation>
     </message>
     <message>
+        <source>优先显示的文件夹</source>
+        <translation>Folders shown first</translation>
+    </message>
+    <message>
         <source>不输入时显示</source>
         <translation>With nothing typed, show</translation>
     </message>
@@ -1287,8 +1311,12 @@
         <translation>Stay on top when pinned</translation>
     </message>
     <message>
-        <source>一直钉住搜索框</source>
-        <translation>Keep the search box pinned</translation>
+        <source>钉住搜索框</source>
+        <translation>Pin the search box</translation>
+    </message>
+    <message>
+        <source>打开后收起</source>
+        <translation>Close the pinned box after opening something</translation>
     </message>
     <message>
         <source>一直显示</source>
@@ -1423,8 +1451,8 @@
         <translation>Restore the clipboard preview on reopening</translation>
     </message>
     <message>
-        <source>预览链接时读取网页标题</source>
-        <translation>Read the page title when previewing a link</translation>
+        <source>链接显示网页标题</source>
+        <translation>Show page titles for links</translation>
     </message>
     <message>
         <source>剪贴板大小</source>
@@ -1469,6 +1497,10 @@
     <message>
         <source>显示搜索框</source>
         <translation>Show the search box</translation>
+    </message>
+    <message>
+        <source>记录浏览器无痕窗口里的复制</source>
+        <translation>Keep copies from private browser windows</translation>
     </message>
     <message>
         <source>不记录这些程序复制的内容</source>
@@ -1942,6 +1974,10 @@
     <message>
         <source>加入收藏夹</source>
         <translation>Add to favorites</translation>
+    </message>
+    <message>
+        <source>%1，在托盘里</source>
+        <translation>%1, in the tray</translation>
     </message>
 </context>
 <context>
@@ -3259,8 +3295,8 @@
         <translation>Optional, e.g. %1</translation>
     </message>
     <message>
-        <source>不填则由 Windows 决定；路径不用加引号</source>
-        <translation>Leave blank to let Windows choose. Do not quote the path.</translation>
+        <source>不填就用程序自己所在的文件夹；路径不用加引号</source>
+        <translation>Leave blank to use the program's own folder. Do not quote the path.</translation>
     </message>
     <message>
         <source>显示在文件和文件夹的右键菜单里</source>
@@ -3957,6 +3993,17 @@
     </message>
 </context>
 <context>
+    <name>FolderRows</name>
+    <message>
+        <source>移除</source>
+        <translation>Remove</translation>
+    </message>
+    <message>
+        <source>移除 %1</source>
+        <translation>Remove %1</translation>
+    </message>
+</context>
+<context>
     <name>FontPicker</name>
     <message>
         <source>默认（阿里巴巴普惠体）</source>
@@ -3996,6 +4043,10 @@
     <message>
         <source>最早</source>
         <translation>Oldest</translation>
+    </message>
+    <message>
+        <source>不输入时列出最近打开的，或选定文件夹里最近修改的文件（在 设置 › 结果列表 里选）</source>
+        <translation>With nothing typed: what you opened lately, or the files changed lately in the chosen folders (Settings › Result list)</translation>
     </message>
     <message>
         <source>不输入时列出最近打开的，或最近修改的文件</source>
@@ -4186,6 +4237,38 @@
         <source>查看剪贴板历史</source>
         <translation>Show clipboard history</translation>
     </message>
+    <message>
+        <source>明尺</source>
+        <translation>Calip</translation>
+    </message>
+    <message>
+        <source>看三维模型、图纸和电路板</source>
+        <translation>3D models, drawings and PCBs</translation>
+    </message>
+    <message>
+        <source>收到一个 STEP 文件，不装大型 CAD 也能打开看、量尺寸。这是我第一款收费的软件：基础功能免费，Pro 买断一次，Windows 和 Mac 通用。文件只在本机处理，不用注册。</source>
+        <translation>Open and measure a STEP file without a big CAD package. This is my first paid app: the basics are free, and Pro is a one-time purchase for Windows and Mac. Files stay on your computer; no account needed.</translation>
+    </message>
+    <message>
+        <source>免费打开 STEP、STL、DXF 图纸和 KiCad 电路板</source>
+        <translation>Opens STEP, STL, DXF drawings and KiCad boards for free</translation>
+    </message>
+    <message>
+        <source>剖开外壳看内部配合，点一下圆边就量出直径</source>
+        <translation>Section a housing; click a round edge for its diameter</translation>
+    </message>
+    <message>
+        <source>转成 STL 拿去 3D 打印，转成 GLB 发给同事</source>
+        <translation>Convert to STL for 3D printing, or to GLB for a colleague</translation>
+    </message>
+    <message>
+        <source>Pro 能直接打开 SolidWorks 等专有格式，还能导出用料清单</source>
+        <translation>Pro opens SolidWorks files and exports parts lists</translation>
+    </message>
+    <message>
+        <source>免费 + 买断</source>
+        <translation>Free + one-time Pro</translation>
+    </message>
 </context>
 <context>
     <name>GleaningPage</name>
@@ -4235,8 +4318,8 @@
         </translation>
     </message>
     <message>
-        <source>每一个作品，都是认真生活留下的痕迹</source>
-        <translation>Every work is a trace of a life lived with care</translation>
+        <source>怀一腔热忱赴生活，留几分温情暖人间</source>
+        <translation>Live with a full heart, leave the world a little warmer</translation>
     </message>
     <message>
         <source>作者</source>
@@ -4589,6 +4672,14 @@
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>选定文件夹里最近修改的</source>
+        <translation>Recently modified in the chosen folders</translation>
+    </message>
+    <message>
+        <source>收藏和选定文件夹里最近修改的</source>
+        <translation>Favorites and recently modified in the chosen folders</translation>
+    </message>
     <message>
         <source>没有找到应用</source>
         <translation>No apps found</translation>
@@ -4947,6 +5038,33 @@
     </message>
 </context>
 <context>
+    <name>NewestFoldersRow</name>
+    <message>
+        <source>最近修改只看这些文件夹</source>
+        <translation>Recently modified: only these folders</translation>
+    </message>
+    <message>
+        <source>最近;最近修改;来源;下载;桌面;微信;企业微信;QQ;接收;收到的文件;文件夹;目录;folder;downloads;Listary</source>
+        <translation>recent;recently modified;source;downloads;desktop;WeChat;WeCom;QQ;received files;folder;directory;Listary</translation>
+    </message>
+    <message>
+        <source>只列这些文件夹（包括子文件夹）里最近修改的文件；全部移除后，恢复为列出所有位置的</source>
+        <translation>Lists only files modified recently in these folders and their subfolders; remove them all to list files from everywhere again</translation>
+    </message>
+    <message>
+        <source>现在列出所有位置最近修改的文件；只想看下载、桌面或微信收到的文件时，在这里选</source>
+        <translation>Files modified recently anywhere are listed now; choose folders here to see only downloads, the desktop or files received in WeChat</translation>
+    </message>
+    <message>
+        <source>选择文件夹…</source>
+        <translation>Choose a folder…</translation>
+    </message>
+    <message>
+        <source>不在索引里，里面的文件列不出来：文件夹不存在、被排除了，或它所在的磁盘没有收录</source>
+        <translation>Not in the index, so its files cannot be listed: the folder is missing, excluded, or on a disk that is not indexed</translation>
+    </message>
+</context>
+<context>
     <name>OcrLanguageRow</name>
     <message>
         <source>识别其他语言</source>
@@ -5104,6 +5222,10 @@
     <message>
         <source>还没有录制快捷键</source>
         <translation>No shortcut recorded yet</translation>
+    </message>
+    <message>
+        <source>愿你所爱，皆得顺心</source>
+        <translation>Warm wishes, smooth days</translation>
     </message>
     <message>
         <source>第 %1 步，共 2 步</source>
@@ -5587,6 +5709,40 @@
     <message>
         <source>文字按内容存成 .txt、.csv（表格）、.json、.html 等，图片存成 .png；文件名取第一行或当前时间，存好后直接改名。</source>
         <translation>Words are saved as .txt, .csv (cells), .json, .html and so on, as they read; pictures as .png. The name comes from the first line or the time, ready to be changed.</translation>
+    </message>
+</context>
+<context>
+    <name>PdfPreview</name>
+    <message>
+        <source>PDF 的页面</source>
+        <translation>PDF pages</translation>
+    </message>
+    <message>
+        <source>第 %1 页</source>
+        <translation>Page %1</translation>
+    </message>
+    <message>
+        <source>这一页显示不了，可能已损坏或内容太复杂</source>
+        <translation>This page cannot be shown: it may be damaged or too complex</translation>
+    </message>
+    <message>
+        <source>正在读取…</source>
+        <translation>Reading…</translation>
+    </message>
+    <message>
+        <source>第 %1 / %2 页</source>
+        <translation>Page %1 of %2</translation>
+    </message>
+</context>
+<context>
+    <name>PdfTextButton</name>
+    <message>
+        <source>只看文字，可以选中和复制</source>
+        <translation>Text only, to select and copy</translation>
+    </message>
+    <message>
+        <source>按原样显示</source>
+        <translation>Show the pages</translation>
     </message>
 </context>
 <context>
@@ -6770,6 +6926,26 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
 <context>
     <name>PreviewBody</name>
     <message>
+        <source>返回清单</source>
+        <translation>Back to the list</translation>
+    </message>
+    <message>
+        <source>第 %1 / %2 张</source>
+        <translation>%1 of %2</translation>
+    </message>
+    <message>
+        <source>正在从压缩包里取出图片…</source>
+        <translation>Taking the picture out of the archive…</translation>
+    </message>
+    <message>
+        <source>上一张</source>
+        <translation>Previous picture</translation>
+    </message>
+    <message>
+        <source>下一张</source>
+        <translation>Next picture</translation>
+    </message>
+    <message>
         <source>网上下载的文件，解除锁定后才能按原样显示</source>
         <translation>Downloaded from the internet: unblock it to see it with its formatting</translation>
     </message>
@@ -7057,6 +7233,21 @@ Send suggestions and problems on our website</translation>
     <message>
         <source>添加</source>
         <translation>Add</translation>
+    </message>
+</context>
+<context>
+    <name>ReceivedFolders</name>
+    <message>
+        <source>微信收到的文件</source>
+        <translation>Files received in WeChat</translation>
+    </message>
+    <message>
+        <source>企业微信收到的文件</source>
+        <translation>Files received in WeCom</translation>
+    </message>
+    <message>
+        <source>QQ 收到的文件</source>
+        <translation>Files received in QQ</translation>
     </message>
 </context>
 <context>
@@ -7496,6 +7687,14 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Search %1</translation>
     </message>
     <message>
+        <source>冬日安暖，圣诞快乐…</source>
+        <translation>Warm winter wishes, Merry Christmas…</translation>
+    </message>
+    <message>
+        <source>岁岁常欢愉，万事皆顺意…</source>
+        <translation>Joy every year, ease in every step…</translation>
+    </message>
+    <message>
         <source>搜索历史</source>
         <translation>Search history</translation>
     </message>
@@ -7730,6 +7929,21 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>允许</source>
         <translation>Allow</translation>
+    </message>
+</context>
+<context>
+    <name>SettingsNoResults</name>
+    <message>
+        <source>没有找到“%1”相关的设置</source>
+        <translation>No settings found for “%1”</translation>
+    </message>
+    <message>
+        <source>要找的可能是 Windows 的设置：</source>
+        <translation>Perhaps you mean a setting of Windows:</translation>
+    </message>
+    <message>
+        <source>换个说法、少输几个字，或者用拼音首字母试试，例如 jtb 找“剪贴板”</source>
+        <translation>Try other words, or fewer of them</translation>
     </message>
 </context>
 <context>
@@ -8490,18 +8704,6 @@ Double-click grip: expand/collapse search panel</translation>
         </translation>
     </message>
     <message>
-        <source>没有找到“%1”相关的设置</source>
-        <translation>No settings found for “%1”</translation>
-    </message>
-    <message>
-        <source>要找的可能是 Windows 的设置：</source>
-        <translation>Perhaps you mean a setting of Windows:</translation>
-    </message>
-    <message>
-        <source>换个说法、少输几个字，或者用拼音首字母试试，例如 jtb 找“剪贴板”</source>
-        <translation>Try other words, or fewer of them</translation>
-    </message>
-    <message>
         <source>游戏;蹲下;误触;game</source>
         <translation>games;gaming;crouch;by accident</translation>
     </message>
@@ -8892,6 +9094,10 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>Win+S;Windows 搜索;截图;Win+Shift+S</source>
         <translation>Win+S;Windows Search;screenshot;Win+Shift+S</translation>
+    </message>
+    <message>
+        <source>截图用着 Win+Shift+S，Win+S 由 Win顺 转给 Windows 搜索。还给 Windows 时资源管理器会重启</source>
+        <translation>Screenshots use Win+Shift+S, and WinShun passes Win+S on to Windows search. Giving them back restarts File Explorer</translation>
     </message>
     <message>
         <source>资源管理器重启后，Win+S 和 Win+Shift+S 回到 Windows 自带的</source>
@@ -9550,6 +9756,26 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Clean up</translation>
     </message>
     <message>
+        <source>记录浏览器无痕窗口里的复制</source>
+        <translation>Keep copies from private browser windows</translation>
+    </message>
+    <message>
+        <source>无痕;隐私;隐身;无痕模式;隐私窗口;浏览器;Chrome;Edge;InPrivate;incognito;private</source>
+        <translation>private;incognito;InPrivate;private window;browser;Chrome;Edge</translation>
+    </message>
+    <message>
+        <source>Chrome、Edge 等浏览器的无痕窗口里复制的内容也记进历史；密码管理器里的密码仍然不记</source>
+        <translation>What you copy in a private window of Chrome, Edge and the like goes into the history too; passwords copied from a password manager still stay out</translation>
+    </message>
+    <message>
+        <source>现在不记，和 Win+V 一样；打开后，密码管理器里的密码仍然不记</source>
+        <translation>Left out now, as Win+V does; once this is on, passwords copied from a password manager still stay out</translation>
+    </message>
+    <message>
+        <source>Firefox 的隐私窗口除外：它的复制和密码在剪贴板上一模一样，分不出来，所以一直不记</source>
+        <translation>Except Firefox’s private windows: what they copy looks just like a password on the clipboard, so it is never kept</translation>
+    </message>
+    <message>
         <source>不记录这些程序复制的内容</source>
         <translation>Don’t keep copies from these programs</translation>
     </message>
@@ -10038,6 +10264,26 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Among names that match as well, these types come first: curl.exe before the folder curl</translation>
     </message>
     <message>
+        <source>优先显示的文件夹</source>
+        <translation>Folders shown first</translation>
+    </message>
+    <message>
+        <source>收藏;常用;优先;排在前面;目录;路径;folder;Listary</source>
+        <translation>favorite;favourite;frequent;priority;first;top;folder;directory;path;Listary</translation>
+    </message>
+    <message>
+        <source>按“最匹配”排序时生效，搜索框和“打开/另存为”窗口里都一样。名字和输入的一模一样的，和以前搜同样的字打开过的，仍在最前面。在某个文件夹窗口里打字时，先列那个文件夹里的，再列这些文件夹里的</source>
+        <translation>Applies when sorted by best match, in the search box and beside Open/Save windows alike. A name that is exactly what you typed, and what you opened before for the same text, still come first. When you type in a folder&apos;s window, what is in that folder comes first, then what is in these</translation>
+    </message>
+    <message>
+        <source>搜到的文件里，这些文件夹（包括子文件夹）里的排在前面</source>
+        <translation>Of the files found, those in these folders (subfolders included) come first</translation>
+    </message>
+    <message>
+        <source>不在索引里，暂时不起作用：文件夹不存在、被排除了，或它所在的磁盘没有收录</source>
+        <translation>Not in the index, so it does nothing for now: the folder is missing, excluded, or on a disk that is not indexed</translation>
+    </message>
+    <message>
         <source>按“最匹配”排序时生效，例如搜 curl 时 curl.exe 排在文件夹 curl 和 curl.h 前面。用分号或逗号隔开，留空就不优先</source>
         <translation>Applies when sorted by best match: searching for curl lists curl.exe before the folder curl and curl.h. Separate them with semicolons or commas; leave it empty to prefer none</translation>
     </message>
@@ -10086,8 +10332,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>input method;IME;English;letters;Chinese;pinyin;initials</translation>
     </message>
     <message>
-        <source>中文输入法在搜索框里先用英文，直接打字母和拼音首字母；在框里切回中文照常可用，关掉后恢复原样</source>
-        <translation>A Chinese input method starts in English in the search box, so letters and pinyin initials go straight in; switching back to Chinese in the box still works, and it is put back on closing</translation>
+        <source>中文输入法在搜索框里先用英文，直接打字母和拼音首字母；在框里切回中文照常可用，关掉后恢复原样；个别输入法不认这个切换，中文状态下直接打拼音字母也能搜</source>
+        <translation>A Chinese input method starts in English in the search box, so letters and pinyin initials go straight in; switching back to Chinese in the box still works, and it is put back on closing; a few input methods ignore the switch, and pinyin typed in Chinese mode is searched too</translation>
     </message>
     <message>
         <source>扩展;脚本;PowerShell;Python;内置功能;模块;网页搜索;搜索引擎;网址;web;plugin;extension;module</source>
@@ -11384,6 +11630,46 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>style;interface style;look;skin;appearance;refined native;brand colours;soft tactile;tactile;fluent;liquid glass;glass;风格;皮肤;玻璃</translation>
     </message>
     <message>
+        <source>节日装饰</source>
+        <translation>Seasonal decorations</translation>
+    </message>
+    <message>
+        <source>完整节日主题</source>
+        <translation>Full holiday theme</translation>
+    </message>
+    <message>
+        <source>圣诞节期间在搜索框展示圣诞帽 Logo、挂饰、彩带与麋鹿，过节自动隐藏</source>
+        <translation>Shows a Santa-hat logo, hanging ornament, festive ribbon, and reindeer in the search bar during Christmas, hiding automatically afterward</translation>
+    </message>
+    <message>
+        <source>春节期间在搜索框展示瑞羊帽 Logo、宫灯、丝绸与小瑞羊，过节自动隐藏</source>
+        <translation>Shows a festive-hat logo, palace lantern, silk ribbon, and auspicious sheep in the search bar during Spring Festival, hiding automatically afterward</translation>
+    </message>
+    <message>
+        <source>同时切换为暖色圣诞暖冬主题，过节自动恢复原界面风格</source>
+        <translation>Also switches to the warm Christmas UI theme and restores your regular style once the holiday ends</translation>
+    </message>
+    <message>
+        <source>同时切换为暖色春节瑞金主题，过节自动恢复原界面风格</source>
+        <translation>Also switches to the warm Spring Festival UI theme and restores your regular style once the holiday ends</translation>
+    </message>
+    <message>
+        <source>完整主题;圣诞主题;春节主题;暖色;节日配色;seasonal;theme;christmas;spring</source>
+        <translation>full theme;christmas theme;spring festival theme;warm;holiday palette;seasonal;圣诞;春节</translation>
+    </message>
+    <message>
+        <source>节日;圣诞;春节;羊年;萌宠;小羊;麋鹿;装饰;主题;holiday;seasonal;christmas;spring</source>
+        <translation>holiday;seasonal;christmas;spring festival;lunar new year;mascot;theme;decoration;节日;圣诞;春节;萌宠</translation>
+    </message>
+    <message>
+        <source>圣诞节</source>
+        <translation>Christmas</translation>
+    </message>
+    <message>
+        <source>春节</source>
+        <translation>Spring Festival</translation>
+    </message>
+    <message>
         <source>所有窗口的样子；浅色、深色仍按上面的主题</source>
         <translation>How every window looks; light or dark still follows the theme above</translation>
     </message>
@@ -11809,8 +12095,28 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>When it opens again it stops on the row you last selected and the list scrolls there; off: it starts at the first row. Has no effect while “Clear the search each time it opens” is on</translation>
     </message>
     <message>
-        <source>一直钉住搜索框</source>
-        <translation>Keep the search box pinned</translation>
+        <source>钉住搜索框</source>
+        <translation>Pin the search box</translation>
+    </message>
+    <message>
+        <source>不钉住</source>
+        <translation>Not pinned</translation>
+    </message>
+    <message>
+        <source>一直钉住</source>
+        <translation>Always pinned</translation>
+    </message>
+    <message>
+        <source>打开后收起</source>
+        <translation>Closes after opening</translation>
+    </message>
+    <message>
+        <source>点别的窗口或打开结果后自动收起；这一次想留住它，按 Ctrl+T</source>
+        <translation>It closes when you click another window or open a result; press Ctrl+T to keep it this once</translation>
+    </message>
+    <message>
+        <source>点别的窗口不收起，从它打开了东西才收起，按 Esc 也能关。想先看看别的窗口再选、选好就不用它了，选这个</source>
+        <translation>It stays when you click another window and closes once you open something from it, or on Esc. For looking at other windows before you pick, and being done with it once you have</translation>
     </message>
     <message>
         <source>钉住;一直;保持;不消失;不收起;不关闭;连续打开;Ctrl+T;pin;keep open;stay open</source>
@@ -12388,8 +12694,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Index engine and service</translation>
     </message>
     <message>
-        <source>排序与类型优先级</source>
-        <translation>Sorting and type priority</translation>
+        <source>排序与优先级</source>
+        <translation>Sorting and priority</translation>
     </message>
     <message>
         <source>附加搜索源与匹配模式</source>
@@ -12676,16 +12982,16 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Close the clipboard with the preview open, and the preview comes back with it next time</translation>
     </message>
     <message>
-        <source>预览链接时读取网页标题</source>
-        <translation>Read the page title when previewing a link</translation>
+        <source>链接显示网页标题</source>
+        <translation>Show page titles for links</translation>
     </message>
     <message>
         <source>链接;网址;网页;标题;摘要;简介;联网;预览;link;url;title;summary</source>
         <translation>link;url;address;web page;title;summary;description;network;preview</translation>
     </message>
     <message>
-        <source>看链接的预览时访问这个网址，显示网页的标题和简介，之后列表里也按标题显示</source>
-        <translation>Previewing a link visits its address and shows the page&apos;s title and description; the list then shows the title too</translation>
+        <source>列表里显示网页标题和网址；看预览时访问这个网址，读出标题和简介</source>
+        <translation>The list shows the page&apos;s title and address; previewing a link visits it to read its title and description</translation>
     </message>
     <message>
         <source>不访问链接的网址，列表和预览只显示网址</source>
@@ -14379,6 +14685,10 @@ Double-click grip: expand/collapse search panel</translation>
 <context>
     <name>VideoPreview</name>
     <message>
+        <source>播放不了这个音频：这台电脑没有它的解码器，或者文件已损坏</source>
+        <translation>Cannot play this sound: this PC has no decoder for it, or the file is damaged</translation>
+    </message>
+    <message>
         <source>播放不了这个视频：这台电脑没有它的解码器，或者文件已损坏</source>
         <translation>Cannot play this video: this PC has no decoder for it, or the file is damaged</translation>
     </message>
@@ -14911,6 +15221,13 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>%1 · 有新版本 %2</source>
         <translation>%1 · %2 available</translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 · %n 个插件有新版本</source>
+        <translation>
+            <numerusform>%1 · %n plugin has a newer version</numerusform>
+            <numerusform>%1 · %n plugins have newer versions</numerusform>
+        </translation>
     </message>
     <message>
         <source>保持唤醒（到 %1）</source>
@@ -16143,6 +16460,26 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>合并保存为一个文件…</source>
         <translation>Save all in one file…</translation>
+    </message>
+    <message>
+        <source>用 %1 比较</source>
+        <translation>Compare in %1</translation>
+    </message>
+    <message>
+        <source>1 先复制的</source>
+        <translation>1 copied first</translation>
+    </message>
+    <message>
+        <source>2 后复制的</source>
+        <translation>2 copied later</translation>
+    </message>
+    <message>
+        <source>没能写入临时文件，无法比较，请检查磁盘空间</source>
+        <translation>The temporary files could not be written, so there is nothing to compare; check the disk space</translation>
+    </message>
+    <message>
+        <source>%1 没能启动（错误 %2），请确认它能正常打开</source>
+        <translation>%1 did not start (error %2); check that it opens on its own</translation>
     </message>
     <message>
         <source>保存到哪个文件夹</source>
@@ -17998,6 +18335,38 @@ Run it with normal rights to preview this file</translation>
         <translation>Date modified</translation>
     </message>
     <message>
+        <source>这张图片显示不了：这台电脑读不了它的格式，或者它已经损坏</source>
+        <translation>This picture cannot be shown: this PC does not read its format, or it is damaged</translation>
+    </message>
+    <message>
+        <source>这张图片加了密码，解压时输入密码才能看</source>
+        <translation>This picture is behind a password: extract it with the password to see it</translation>
+    </message>
+    <message>
+        <source>这张图片太大（超过 64 MB），解压出来再看</source>
+        <translation>This picture is too large (over 64 MB): extract it to see it</translation>
+    </message>
+    <message>
+        <source>没能从压缩包里取出这张图片：压缩包可能改动过或已损坏</source>
+        <translation>Could not take this picture out of the archive: it may have changed or be damaged</translation>
+    </message>
+    <message>
+        <source>这会儿取不出这张图片：读压缩包的后台程序没能启动，稍后再点一次</source>
+        <translation>This picture cannot be taken out just now: the background reader for archives did not start. Try again in a moment</translation>
+    </message>
+    <message>
+        <source>标题</source>
+        <translation>Title</translation>
+    </message>
+    <message>
+        <source>艺术家</source>
+        <translation>Artist</translation>
+    </message>
+    <message>
+        <source>专辑</source>
+        <translation>Album</translation>
+    </message>
+    <message>
         <source>创建时间</source>
         <translation>Date created</translation>
     </message>
@@ -18066,6 +18435,45 @@ Run it with normal rights to preview this file</translation>
     <message>
         <source>里面的文件</source>
         <translation>Inside</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n 页</source>
+        <translation>
+            <numerusform>%n page</numerusform>
+            <numerusform>%n pages</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>这份 PDF 太大（超过 64 MB），没有读取里面的文字</source>
+        <translation>This PDF is too large (over 64 MB) for its text to be read</translation>
+    </message>
+    <message>
+        <source>这份 PDF 里没有可以复制的文字，多半是扫描的图片</source>
+        <translation>There is no text to copy in this PDF: most likely it is a scan</translation>
+    </message>
+    <message>
+        <source>没能读出这份 PDF 里的文字</source>
+        <translation>The text of this PDF could not be read</translation>
+    </message>
+    <message>
+        <source>预览</source>
+        <translation>Preview</translation>
+    </message>
+    <message>
+        <source>读取 PDF 的后台程序没能启动，稍后再试；一直这样，请重启 Win顺</source>
+        <translation>The background program that reads PDFs did not start. Try again in a moment; if it keeps happening, restart WinShun</translation>
+    </message>
+    <message>
+        <source>加了密码，要用 PDF 阅读器打开并输入密码才能看</source>
+        <translation>Password-protected: open it in a PDF reader and enter the password</translation>
+    </message>
+    <message>
+        <source>没能读出来：文件可能正被别的程序占用，或者内容太复杂</source>
+        <translation>It could not be read: another program may be using it, or it is too complex</translation>
+    </message>
+    <message>
+        <source>读不出来：文件已损坏，或者不是真正的 PDF</source>
+        <translation>It cannot be read: the file is damaged, or not really a PDF</translation>
     </message>
     <message>
         <source>%1，%2</source>
@@ -18197,6 +18605,10 @@ Run it with normal rights to preview this file</translation>
     <message>
         <source>更多…</source>
         <translation>More…</translation>
+    </message>
+    <message>
+        <source>按住 Ctrl+Shift 点，以管理员身份打开</source>
+        <translation>Ctrl+Shift+click: as administrator</translation>
     </message>
     <message>
         <source>在此打开命令提示符</source>
@@ -20859,6 +21271,22 @@ Run it with normal rights to preview this file</translation>
         <translation>Shut down, restart, sleep</translation>
     </message>
     <message>
+        <source>算出选中的算式</source>
+        <translation>Answer the selected sum</translation>
+    </message>
+    <message>
+        <source>设一个快捷键：在任何程序里选中算式按一下，结果就写在算式后面</source>
+        <translation>Set a shortcut: select a sum in any program and press it, and the result is written after it</translation>
+    </message>
+    <message>
+        <source>替换你在其他程序里选中的文字</source>
+        <translation>Replace the text you have selected in other programs</translation>
+    </message>
+    <message>
+        <source>由 Win顺 粘贴过去，剪贴板里原来的内容会放回</source>
+        <translation>WinShun pastes it, and puts back what was on the clipboard</translation>
+    </message>
+    <message>
         <source>读取你在其他程序里选中的文字</source>
         <translation>Read the words you select in other programs</translation>
     </message>
@@ -21568,6 +21996,10 @@ Run it with normal rights to preview this file</translation>
         <translation>Cannot write %1</translation>
     </message>
     <message>
+        <source>收藏或同步记录正被别的程序占用，稍后会自动再试</source>
+        <translation>The favorites or the sync records are in use by another program; trying again shortly</translation>
+    </message>
+    <message>
         <source>收藏是更新版本的 Win顺 存的，这台电脑更新后才能同步</source>
         <translation>The favorites were saved by a newer Win顺; update this computer to sync</translation>
     </message>
@@ -21633,6 +22065,10 @@ Run it with normal rights to preview this file</translation>
 </context>
 <context>
     <name>ws::SettingsEditor</name>
+    <message>
+        <source>选择文件夹，“最近修改”只列里面的文件</source>
+        <translation>Choose a folder; Recently modified will list only files in it</translation>
+    </message>
     <message>
         <source>没能复制命令，请重试</source>
         <translation>Couldn’t copy the command. Try again.</translation>
@@ -22245,6 +22681,14 @@ Run it with normal rights to preview this file</translation>
     <message>
         <source>已经添加过了</source>
         <translation>Added already</translation>
+    </message>
+    <message>
+        <source>选择优先显示的文件夹</source>
+        <translation>Choose a folder to show first</translation>
+    </message>
+    <message>
+        <source>它在已经添加的 %1 里面，不用再加</source>
+        <translation>It is inside %1, which is already added, so there is no need to add it</translation>
     </message>
     <message>
         <source>选择内容搜索文件夹</source>
@@ -23471,6 +23915,25 @@ Run it with normal rights to preview this file</translation>
     <message>
         <source>换一招</source>
         <translation>Next tip</translation>
+    </message>
+</context>
+<context>
+    <name>SeasonalPrompt</name>
+    <message>
+        <source>圣诞快乐！是否切换到完整的圣诞暖冬主题？</source>
+        <translation>Merry Christmas! Switch to the full warm Christmas theme?</translation>
+    </message>
+    <message>
+        <source>新春快乐！是否切换到完整的春节瑞金主题？</source>
+        <translation>Happy Spring Festival! Switch to the full warm Spring Festival theme?</translation>
+    </message>
+    <message>
+        <source>切换主题</source>
+        <translation>Switch theme</translation>
+    </message>
+    <message>
+        <source>暂不</source>
+        <translation>Not now</translation>
     </message>
 </context>
 <context>

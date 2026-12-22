@@ -32,6 +32,7 @@ class IdleTrim;
 class PresenterHost;
 class RegistryWatch;
 class SavedWindowSize;
+class ShortcutCapture;
 class WindowFrame;
 namespace capture {
 class Capture;
@@ -47,6 +48,7 @@ namespace recording { class ClickStream; }
 
 namespace ws::captureplugin {
 
+class CaptureCollage;
 class LineHost;
 class OcrBubbleWatch;
 class Protocol;
@@ -83,6 +85,8 @@ private:
     // ---- what App did ----
     void apply();
     void applyHotkeys();
+    void lookAtWinShiftS(); // asked while it matters: a shortcut here is it, or the settings window shows
+    void askWinShiftS(const QString& action); // status, take or give_back (Win顺's tool win_shift_s)
     void watchStalls(); // a capture begins: its stalls written down with what they were in
     void printScreenChanged(); // the keyboard settings were written: PrtScn taken again if it went back (#322)
     void reportHotkeyProblems(const CaptureSettings::Problems& problems);
@@ -111,6 +115,16 @@ private:
     capture::CaptureFormula& captureFormula();
     void showFormula(const QImage& image, const QRect& where);
     void closeFormula(bool destroy = false);
+    // 拼图 (#802; CaptureCollage, CollagePanel.qml): one window, made the
+    // first time a picture is sent there (`where`, physical: on its monitor),
+    // brought up each time; closed, its pictures go.
+    CaptureCollage& collage();
+    void addToCollage(const QImage& image, const QRect& where);
+    void addFilesToCollage(const QStringList& files); // dropped on it
+    void pasteIntoCollage(); // its Ctrl+V
+    void saveCollage(const QImage& whole, bool ask);
+    void pinCollage(const QImage& whole);
+    void closeCollage(bool destroy = false);
     // 截图翻译 (GitHub #191): a pin where the picture was taken, its words
     // translated in place once the translation is back (TranslateOverlay).
     // Whatever stands in the way (no reader, no service, an answer that does
@@ -138,7 +152,8 @@ private:
     void placeOcrBubble();
     bool closeOcrBubble(); // whether it was up
     // `window` (logical size) beside `where` (physical, virtual desktop) on its monitor.
-    void placeNear(QQuickWindow* window, const QRect& where);
+    // `picture`: the size of the one an OCR window shows; over it when it is shown as large as it is there.
+    void placeNear(QQuickWindow* window, const QRect& where, QSize picture = {});
     void notifySaved(const QString& path, const QString& error, bool toSource = false, bool silent = false);
     void saveToSource(capture::PinWindow* pin, const QImage& image, const QString& path);
     // `slot`: its place among several pinned at once (pinimage::cascaded).
@@ -250,6 +265,10 @@ private:
     std::unique_ptr<capture::CaptureFormula> m_captureFormula;
     std::unique_ptr<WindowFrame> m_formulaFrame;
     QPointer<QQuickWindow> m_formulaWindow;
+    std::unique_ptr<CaptureCollage> m_collage;
+    std::unique_ptr<WindowFrame> m_collageFrame;
+    QPointer<QQuickWindow> m_collageWindow;
+    QTimer m_collageKeep; // its layout written down once the user has stopped changing it
     std::unique_ptr<WindowFrame> m_settingsFrame;
     QPointer<QQuickWindow> m_settingsWindow;
     QPointer<SavedWindowSize> m_settingsSize; // owned by m_settingsWindow (state.ini [SettingsWindow])
@@ -264,6 +283,8 @@ private:
     std::optional<QString> m_reportedCaptureKey; // and as the command "capture"'s own
     bool m_hostHotkeys = false;
     quint64 m_hotkeyRevision = 0;
+    std::unique_ptr<ShortcutCapture> m_keyCapture; // while the settings window records a shortcut
+    QTimer m_winShiftSPoll; // while Win顺 restarts Explorer for it
     QTimer m_guardWatch; // 再按一次, 不响应: whether a game is in front, while either is the choice (applyHotkeys)
     bool m_keysLetGo = false; // the capture hotkeys (with 不响应 also the pins', the presenter's keys alone) are not held now: the game in front gets those keys
     bool m_presenterSeen = false; // whether the presenter was open as the keys were last applied (the presenter's key stays held while it is)

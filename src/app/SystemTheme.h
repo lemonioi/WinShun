@@ -5,22 +5,41 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
-#include <QPointer>
 #include <QRawFont>
 #include <QUrl>
 #include <QVariant>
 #include <QtQml/qqmlregistration.h>
 
 #include <functional>
-
-class QJSEngine;
-class QQmlEngine;
+#include <optional>
 
 namespace ws {
 
+// Where every change of the appearance is told, Windows' and the settings':
+// one for the process, there as long as the application. Each QML engine
+// makes a SystemTheme of its own (the launcher's, the settings window's),
+// and C++ that draws for itself listens too: told to the one made last, a
+// style chosen in the settings showed there and never in the search box.
+class AppearanceHub : public QObject, public QAbstractNativeEventFilter {
+    Q_OBJECT
+
+public:
+    static AppearanceHub* instance(); // null with no application
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    bool nativeEventFilter(const QByteArray& eventType, void* message, qintptr* result) override;
+
+signals:
+    void changed();
+    void uiSizeChanged(); // not changed(): the colours stay
+
+private:
+    AppearanceHub();
+};
+
 // System appearance for QML: light/dark mode, accent colour, icon font.
-// Colours derived from these live in Theme.qml.
-class SystemTheme : public QObject, public QAbstractNativeEventFilter {
+// Colours derived from these live in Theme.qml. What is set is the process's;
+// the object only tells its own engine.
+class SystemTheme : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_SINGLETON
@@ -76,10 +95,6 @@ class SystemTheme : public QObject, public QAbstractNativeEventFilter {
 
 public:
     explicit SystemTheme(QObject* parent = nullptr);
-    ~SystemTheme() override;
-
-    // Shared across every QML engine in this process (e.g. main + dedicated settings engine).
-    static SystemTheme* create(QQmlEngine* qmlEngine, QJSEngine* jsEngine);
 
     bool dark() const;
     QColor accent() const;
@@ -129,6 +144,8 @@ public:
     static QString uiSize() { return s_uiSize; }
     static int headerHeight();
     static void setUiSize(const QString& size);
+    // The off-screen platform keeps no colour scheme: its previews (--dark) say which here.
+    static void setDarkForPreview(bool dark);
     static QString uiStyle() { return s_uiStyle; }
     static void setUiStyle(const QString& style); // unknown names are fluent
     static QUrl wallpaperUrl() { return s_wallpaperUrl; }
@@ -153,6 +170,10 @@ public:
     // Empty until a Theme is made: readers keep their own defaults then.
     // The process's, shared by every QML engine in it; GUI thread.
     Q_INVOKABLE void setNativeLook(const QVariantMap& look);
+    // Whether the look in effect stands on the system's material (its
+    // `backdrop`), by Theme.qml as nativeLook: windows of an opaque one have
+    // no material at all (win::BackdropMaterial::None says why).
+    Q_INVOKABLE void setLookBackdrop(bool on);
     static QVariantMap nativeLook() { return s_nativeLook; }
     static QColor nativeColor(const char* name, const QColor& fallback);
     static qreal nativeReal(const char* name, qreal fallback);
@@ -166,16 +187,15 @@ signals:
     void changed();
     void uiSizeChanged(); // not changed(): the colours stay
 
-protected:
-    bool eventFilter(QObject* watched, QEvent* event) override;
-    bool nativeEventFilter(const QByteArray& eventType, void* message, qintptr* result) override;
-
 private:
     static inline bool s_backdropAvailable = false;
     static inline bool s_backdropOn = true;
+    static inline bool s_lookBackdrop = true;
+    static void applyMaterial();
     static inline int s_glassTransparency = 50;
     static inline int s_glassClarity = 50;
     static inline QString s_uiSize = QStringLiteral("standard");
+    static inline std::optional<bool> s_previewDark;
     static inline QString s_uiStyle = QStringLiteral("fluent");
     static inline QUrl s_wallpaperUrl;
     static inline int s_wallpaperOpacity = 40;
@@ -185,7 +205,6 @@ private:
     static inline bool s_hoverTipsPaths = true;
     static inline int s_searchShadow = 0; // win::WindowShadow::Standard
     static inline QVariantMap s_nativeLook;
-    static inline QPointer<SystemTheme> s_instance; // the QML singleton
     QString m_iconFont;
     mutable QRawFont m_iconRaw; // made the first time hasGlyph asks
     mutable QHash<QString, bool> m_glyphs; // hasGlyph's answers
