@@ -178,8 +178,10 @@ void applyWindowCorners(HWND window, int style)
     const int height = rect.bottom - rect.top;
     if (width <= 0 || height <= 0)
         return;
-    // The radii DWM uses on Windows 11 (Theme.windowRadius), in physical pixels.
-    const int radius = (style == kCornerSmall ? 4 : 8) * static_cast<int>(::GetDpiForWindow(window)) / 96;
+    // The radii DWM uses on Windows 11 (Theme.windowRadius), in physical
+    // pixels, one more so the edge WindowEdge draws along the arc (a binary
+    // region has no antialiasing) is not clipped by the cut itself.
+    const int radius = (style == kCornerSmall ? 4 : 8) * static_cast<int>(::GetDpiForWindow(window)) / 96 + 1;
     // CreateRoundRectRgn's right and bottom are exclusive, hence +1.
     if (const HRGN region = ::CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2))
         ::SetWindowRgn(window, region, TRUE); // the window owns the region now

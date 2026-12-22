@@ -83,14 +83,16 @@ QString updatesDir()
 // The update service: this fork's latest GitHub release, whose answer is
 // the format release::parse reads (upstream's lcstp.com service mimics it;
 // pointing there would update this fork back to upstream, without the
-// wallpaper). The release carries the one Setup package. Tests point it at
+// wallpaper). It is a file on the release, not the GitHub API, whose
+// unauthenticated rate limit a shared address exhausts (403, "访问太频繁").
+// The release carries the one Setup package. Tests point it at
 // a fake one (WINSHUN_UPDATE_FEED, an http: or https: URL; a portable copy
 // adds package=portable when it is not there).
 QString feedUrl(bool portable)
 {
     QString url = qEnvironmentVariable("WINSHUN_UPDATE_FEED");
     if (url.isEmpty())
-        url = u"https://api.github.com/repos/lemonioi/WinShun/releases/latest"_s;
+        url = u"https://github.com/lemonioi/WinShun/releases/latest/download/stable.json"_s;
     else if (portable && !url.contains(u"package="_s))
         url += (url.contains(u'?') ? u"&"_s : u"?"_s) + u"package=portable"_s;
     return url;

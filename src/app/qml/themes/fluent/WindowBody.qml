@@ -20,8 +20,10 @@ Item {
     Rectangle {
         anchors.fill: parent
         visible: part.paint !== "back" && !part.maximized && part.look !== null && !part.nativeEdge
-        // Square: drawn only where DWM rounds nothing (Windows 10, a window without its shadow).
-        radius: 0
+        // Drawn only where DWM rounds nothing (Windows 10, a window without
+        // its shadow); there the window region cuts the corners, so the edge
+        // follows the same radius or the arcs lose their border.
+        radius: part.look ? part.look.windowRadius : 0
         color: "transparent"
         border.width: Math.max(1, Math.round(part.dpr)) / part.dpr
         border.color: part.look ? part.look.windowEdge : "transparent"

@@ -118,5 +118,19 @@ jobs:
           - 🪟 Windows 10 窗口圆角
             Rounded window corners on Windows 10
           "@
-          gh release create "v$env:VERSION" $setup.FullName --title "WinShun $env:VERSION" --notes $notes
+          $digest = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()
+          $feed = [ordered]@{
+              tag_name = "v$env:VERSION"
+              html_url = "https://github.com/lemonioi/WinShun/releases/tag/v$env:VERSION"
+              body = $notes
+              published_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+              assets = @([ordered]@{
+                  name = $setup.Name
+                  browser_download_url = "https://github.com/lemonioi/WinShun/releases/download/v$env:VERSION/$($setup.Name)"
+                  size = $setup.Length
+                  digest = "sha256:$digest"
+              })
+          } | ConvertTo-Json -Depth 4
+          Set-Content dist\stable.json $feed -Encoding utf8
+          gh release create "v$env:VERSION" $setup.FullName dist\stable.json --title "WinShun $env:VERSION" --notes $notes
           if ($LASTEXITCODE) { throw "Publishing the release failed" }
