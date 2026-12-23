@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Effects
 import WinShun
 
 // The launcher window: search bar, up to eight results, status footer.
@@ -576,6 +577,13 @@ Window {
         smooth: true
         mipmap: true
         sourceSize: Qt.size(1920, 1080)
+        // Rounded like the window: square picture corners outside the
+        // border arc are the first thing seen on Windows 10.
+        layer.enabled: Theme.windowRadius > 0
+        layer.effect: MultiEffect {
+            maskEnabled: true
+            maskSource: wallpaperMask
+        }
 
         // Re-read on every appearance change, not only through the bindings
         // above: the opacity slider previews from the settings window (its
@@ -589,6 +597,14 @@ Window {
                 wallpaper.opacity = SystemTheme.wallpaperOpacity / 100
             }
         }
+    }
+
+    Rectangle {
+        id: wallpaperMask
+        anchors.fill: parent
+        radius: Theme.windowRadius
+        visible: false
+        layer.enabled: true
     }
 
     Binding {

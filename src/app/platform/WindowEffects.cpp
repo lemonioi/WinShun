@@ -136,7 +136,8 @@ LRESULT CALLBACK nativeFrameProc(HWND window, UINT message, WPARAM wParam, LPARA
         }
         break;
     case WM_SIZE:
-    case WM_DPICHANGED: {
+    case WM_DPICHANGED:
+    case WM_WINDOWPOSCHANGED: {
         // Windows 10's rounded corners are a window region (applyWindowCorners),
         // which is sized to the window: cut it again at the new size or scale.
         // On Windows 11 this only re-asks DWM for the same preference.
@@ -163,7 +164,8 @@ LRESULT CALLBACK nativeFrameProc(HWND window, UINT message, WPARAM wParam, LPARA
 // no region, as on Windows 11. Callers hold g_cornerMutex.
 void applyWindowCorners(HWND window, int style)
 {
-    const bool round = g_round.load() && shadowOf(window) != WindowShadow::None;
+    const bool round = g_round.load()
+        && (nativeWindowCorners() ? shadowOf(window) != WindowShadow::None : true);
     if (nativeWindowCorners()) {
         const int value = round ? style : kCornerSquare;
         ::DwmSetWindowAttribute(window, kCornerPreference, &value, sizeof value);
@@ -349,7 +351,6 @@ void applyFramelessToHwnd(HWND hwnd, bool backdrop, WindowShadow shadow)
         ::SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
             SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
     }
-    setWindowCorners(hwnd);
     // Windows 10 draws no border here; the preview of it on Windows 11 neither.
     constexpr COLORREF noBorder = 0xFFFFFFFE; // DWMWA_COLOR_NONE
     ::DwmSetWindowAttribute(hwnd, kBorderColor, g_compositedPreview ? &noBorder : &kColorDefault, sizeof kColorDefault);
@@ -366,6 +367,9 @@ void applyFramelessToHwnd(HWND hwnd, bool backdrop, WindowShadow shadow)
         ::RemovePropW(hwnd, kBackdropWindow);
         ::DwmSetWindowAttribute(hwnd, kSystemBackdropType, &kBackdropNone, sizeof kBackdropNone);
     }
+    // Last: the frame extension above must not leave a square frame over
+    // Windows 10's rounded region.
+    setWindowCorners(hwnd);
 }
 
 constexpr QLatin1StringView kStyleKeeperName("__ws_framelessStyleKeeper");
