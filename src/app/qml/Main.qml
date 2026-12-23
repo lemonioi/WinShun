@@ -556,13 +556,26 @@ Window {
     property bool arriving: false
     Timer { interval: 1000; running: window.arriving; onTriggered: window.arriving = false }
     // See-through to Mica, as the settings window (see there).
-    color: Theme.backdrop && SystemTheme.materials && (window.active || window.arriving || SystemTheme.uiStyle === "liquid") ? "transparent" : Theme.background
+    // Windows 10 rounded corners: the window colour is a square fill, and
+    // the region cut alone left it (and the wallpaper over it) square
+    // outside the border arc, so there the colour moves into the rounded
+    // rectangle below and the window itself is transparent.
+    readonly property bool selfRounded: SystemTheme.roundedCorners && !SystemTheme.nativeWindowBorder
+    color: selfRounded || (Theme.backdrop && SystemTheme.materials && (window.active || window.arriving || SystemTheme.uiStyle === "liquid")) ? "transparent" : Theme.background
     flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     title: qsTr("Win顺")
 
     // 壁纸 (外观 › 壁纸): the chosen image behind everything, over the window
     // colour (or Mica), under the search row's layer and the rows. Its
     // opacity is the setting, so the words stay readable over any picture.
+    Rectangle {
+        anchors.fill: parent
+        z: -1000
+        radius: Theme.windowRadius
+        visible: window.selfRounded
+        color: Theme.backdrop && SystemTheme.materials && (window.active || window.arriving || SystemTheme.uiStyle === "liquid") ? "transparent" : Theme.background
+    }
+
     Image {
         id: wallpaper
         objectName: "launcherWallpaper"
