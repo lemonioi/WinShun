@@ -192,8 +192,10 @@ void applyWindowCorners(HWND window, int style)
     // no antialiasing of its own; the border's arc is what reads smooth).
     const int radius = (style == kCornerSmall ? 4 : 8) * static_cast<int>(::GetDpiForWindow(window)) / 96;
     // CreateRoundRectRgn's right and bottom are exclusive, hence +1.
-    if (const HRGN region = ::CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2))
-        ::SetWindowRgn(window, region, TRUE); // the window owns the region now
+    if (const HRGN region = ::CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2)) {
+        if (!::SetWindowRgn(window, region, TRUE)) // the window owns the region now
+            qWarning("Corners: SetWindowRgn failed (%lu) for %dx%d r%d", ::GetLastError(), width, height, radius);
+    }
 }
 
 // Before Windows 10 20H1 (build 18985) the same attribute was 19: on 1809

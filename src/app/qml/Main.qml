@@ -612,11 +612,15 @@ Window {
         }
     }
 
+    // The mask source must actually render for MultiEffect to read it:
+    // visible, white, and behind the background rectangle (z -1000), which
+    // covers it; a hidden mask left the wallpaper square (0.99.1035).
     Rectangle {
         id: wallpaperMask
         anchors.fill: parent
+        z: -1001
         radius: Theme.windowRadius
-        visible: false
+        color: "white"
         layer.enabled: true
     }
 
