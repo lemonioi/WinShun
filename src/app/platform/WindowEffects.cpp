@@ -136,13 +136,19 @@ LRESULT CALLBACK nativeFrameProc(HWND window, UINT message, WPARAM wParam, LPARA
         }
         break;
     case WM_SIZE:
-    case WM_DPICHANGED:
-    case WM_WINDOWPOSCHANGED: {
+    case WM_DPICHANGED: {
         // Windows 10's rounded corners are a window region (applyWindowCorners),
         // which is sized to the window: cut it again at the new size or scale.
-        // On Windows 11 this only re-asks DWM for the same preference.
+        // On Windows 11 this only re-asks DWM for the same preference. Not
+        // WM_WINDOWPOSCHANGED: SetWindowRgn sends it synchronously, so
+        // re-cutting there recursed into this handler, which then tried to
+        // take g_cornerMutex again and terminated the program (the fork's
+        // 0.99.1033 start-up crash). try_lock for the same reason: a nested
+        // size message during the cut needs no second cut.
         const LRESULT result = ::DefSubclassProc(window, message, wParam, lParam);
-        std::lock_guard lock(g_cornerMutex);
+        std::unique_lock lock(g_cornerMutex, std::try_to_lock);
+        if (!lock.owns_lock())
+            return result;
         const auto style = reinterpret_cast<INT_PTR>(::GetPropW(window, kCornerStyle));
         if (style == kCornerRound || style == kCornerSmall)
             applyWindowCorners(window, static_cast<int>(style));
