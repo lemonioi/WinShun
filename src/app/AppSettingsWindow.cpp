@@ -82,6 +82,7 @@
 #include "SwitchPlugin.h"
 #include "platform/SelectionMark.h"
 #include "platform/TextCaret.h"
+#include "platform/TypeToSearch.h"
 #include "platform/WinV.h"
 #include "platform/WindowEffects.h"
 #include "platform/WindowGraphics.h"
@@ -512,6 +513,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         // What the app tells the editor as it changes, from now on (hidden or not):
         // where it stands now.
         updateScreenshotPlugin();
+        updateCloudBackupPlugin();
         applyHotkey(); // shows whether the current hotkey works
         applyClipboardHotkeys(); // ... and where Win+V stands
         applyTaskbarHotkeys(); // ... and Win+S
@@ -967,6 +969,30 @@ void App::exportDiagnostics(std::function<void(const QString&)> done)
         {u"key"_s, m_settings.doubleTapKey}, {u"elevated"_s, integrity::processElevated()},
         {u"listening"_s, m_keyListener && m_keyListener->isActive()},
         {u"over_administrator_windows"_s, QString::fromLatin1(admintap::name(tapListener()))}};
+    // Space preview hook & QuickLook state (GitHub #831; no paths or titles).
+    {
+        QJsonObject spacePreview {
+            {u"enabled"_s, m_settings.spacePreview},
+            {u"folders"_s, m_settings.spacePreviewFolders},
+            {u"skip_types_count"_s, static_cast<int>(m_settings.spacePreviewSkipTypes.size())},
+            {u"typing_running"_s, m_typing != nullptr},
+        };
+        if (m_typing) {
+            const TypeToSearch::DiagnosticStatus ts = m_typing->diagnosticStatus();
+            spacePreview[u"hooked"_s] = ts.hooked;
+            spacePreview[u"hook_events"_s] = static_cast<qint64>(ts.hookEvents);
+            spacePreview[u"front_ours"_s] = ts.frontOurs;
+            spacePreview[u"explorer_front"_s] = ts.explorerFront;
+            spacePreview[u"opus_front"_s] = ts.opusFront;
+            spacePreview[u"desktop_front"_s] = ts.desktopFront;
+            spacePreview[u"waiting_behind"_s] = ts.waitingBehind;
+            spacePreview[u"routed"_s] = static_cast<int>(ts.routed);
+            spacePreview[u"preview_state"_s] = static_cast<int>(ts.previewState);
+        }
+        if (m_quickLook)
+            spacePreview[u"quicklook"_s] = m_quickLook->diagnosticStatus();
+        context[u"space_preview"_s] = spacePreview;
+    }
     if (m_clipWatcher)
         context[u"clipboard"_s] = m_clipWatcher->diagnosticStatus();
     // "The clipboard stalls" (官网反馈 dcc3b147): how long its history is, a
@@ -1012,11 +1038,21 @@ void App::exportDiagnostics(std::function<void(const QString&)> done)
             // PrintScreenKeyForSnippingEnabled: anything but 0 is the Snipping Tool's.
             {u"print_screen_snipping"_s, printscreen::encode(printscreen::read())}};
     }
+    const QString appDir = QDir::toNativeSeparators(QCoreApplication::applicationDirPath());
     const QString dataFolder = Settings::dataDir();
+    const QString indexFolder = m_indexDir.isEmpty() ? m_settings.indexDir() : m_indexDir;
+    const bool portable = !Settings::portableFolder().isEmpty();
+    const auto kind = update::installKind(appDir, portable);
+    const QString installKind = kind == update::Kind::Portable    ? u"portable"_s
+                              : kind == update::Kind::AllUsers    ? u"all-users"_s
+                              : kind == update::Kind::CurrentUser ? u"current-user"_s
+                              : kind == update::Kind::Scoop       ? u"scoop"_s
+                                                                  : u"other"_s;
     const QString serviceFolder = QDir(QString::fromStdWString(win32::expandEnvironment(L"%ProgramData%")))
                                       .filePath(u"WinShun"_s);
     m_diagnosticsExporting = true;
-    m_diagnosticsExport = std::jthread([this, log, context = std::move(context), index, dataFolder, serviceFolder,
+    m_diagnosticsExport = std::jthread([this, log, context = std::move(context), index, appDir, dataFolder, indexFolder,
+                                           portable, installKind, serviceFolder,
                                            launcherPages = m_launcherPages, clipPages = m_clipPages, barPages = m_barPages,
                                            done = std::move(done)]() mutable {
         diagnostics::Exported exported;
@@ -1103,8 +1139,12 @@ void App::exportDiagnostics(std::function<void(const QString&)> done)
             // Who may refuse to start Win顺's programs (a plugin's "错误 5").
             context[u"security"_s] = QJsonObject {{u"products"_s, diagnostics::securityProducts()},
                 {u"blocks"_s, diagnostics::programBlocks()}};
+            // Autostart task, Run key, StartupApproved and RUNASADMIN state (no user names or personal paths).
+            context[u"autostart"_s] = autostart::diagnosticStatus();
             // Office / PDF preview handlers registered on this PC and recent failures (GitHub #764).
             context[u"preview"_s] = FilePreview::diagnosticStatus();
+            // Disk usage by WinShun's own categories (bytes only, no paths or filenames).
+            context[u"storage"_s] = diagnostics::storageSummary(appDir, dataFolder, indexFolder, portable, installKind);
             exported = diagnostics::exportArchive(*log, dataFolder, serviceFolder, std::move(context));
         } catch (...) {
             qWarning("WinShun: diagnostics export threw an unexpected exception");

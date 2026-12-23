@@ -303,6 +303,7 @@ private:
     bool createClipWindow();
     QQuickWindow* createPreviewWindow(); // FilePreview's, the first time it is wanted
     QQuickWindow* createQuickLookWindow(); // 空格预览's, likewise
+    QQuickWindow* createDialogPreviewWindow(); // DialogBar's preview, likewise (GitHub #836)
     void exportDiagnostics(std::function<void(const QString& error)> done = {});
     QQuickWindow* makePreviewWindow(
         FilePreview& preview, QuickLook* quickLook, std::unique_ptr<WindowFrame>& frame, const QString& sizeGroup);
@@ -316,6 +317,7 @@ private:
     // 贴到屏幕 and 编辑 on pictures (`pictures`), a 设置 button on its card
     // (settingsWindow), Win顺's look (appearance).
     void updateScreenshotPlugin();
+    void updateCloudBackupPlugin();
     bool screenshotPluginOn() const; // installed, on and allowed: the screenshot history works
     // The plugin on and running that does `verb` ("pin", "edit") with
     // pictures; empty: none, and the entries are not offered.
@@ -1146,6 +1148,8 @@ private:
     QStringList m_doubleCtrlIgnoredLogged; // "program reason", logged once each: a game gets many
     std::unique_ptr<DialogJump> m_dialogJump; // file dialogs: Ctrl+G, the bar; after m_messages, which has the hotkey
     std::unique_ptr<DialogBar> m_dialogBar; // the search bar under file dialogs
+    std::unique_ptr<FilePreview> m_dialogPreview; // preview from DialogBar (GitHub #836)
+    std::unique_ptr<WindowFrame> m_dialogPreviewFrame;
     // The user's rules for file windows programs draw themselves: made with
     // the dialogs' following, or when the settings page asks for it.
     std::unique_ptr<DialogRuleStore> m_dialogRules;

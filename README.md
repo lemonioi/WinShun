@@ -67,7 +67,7 @@
 | 👀 | [预览](docs/使用说明.md#按空格预览文件) | 在资源管理器和桌面选中文件按**空格**，不打开就能看图片、文档、PDF（不用另装阅读器）、视频和压缩包里的照片，听音乐和录音，还能固定在旁边当预览窗格；搜索框里按 `Alt+P` |
 | 🚀 | [应用和系统设置](docs/使用说明.md#打开应用和系统设置) | 开始菜单里的应用和约 1200 个设置页，`vsc`、`网卡` 都能找到；解压就用的便携软件也能加进来，应用可以起别名；可以加一个把应用排成图标网格的“应用”标签，还能切换已打开的窗口 |
 | 📋 | [剪贴板历史](docs/使用说明.md#剪贴板历史) ¹ | 代替 `Win+V`，保存文字、图片和文件，支持分组查找、悬停预览、单条快捷键与自定义面板快捷键；能从 CopyQ、Ditto 搬过来 |
-| 📂 | [“打开”“另存为”对话框](docs/使用说明.md#打开另存为对话框) ² | 对话框旁多一个搜索框，在文件列表里直接打字就搜；`Ctrl+G` 转到文件管理器正开着的文件夹 |
+| 📂 | [“打开”“另存为”对话框](docs/使用说明.md#打开另存为对话框) ² | 对话框旁多一个搜索框，在文件列表里直接打字就搜，支持预览确认文件（`Alt+P` / 中键 / 空框按空格）；`Ctrl+G` 转到文件管理器正开着的文件夹 |
 | 🖱️ | [在资源管理器里](docs/使用说明.md#在资源管理器里) ² | 双击空白处弹出常用文件夹，可一层层走进子文件夹；在文件列表里直接打字就搜 |
 | ⭐ | [收藏夹](docs/使用说明.md#收藏夹) | 给常用的文件、文件夹、应用起个关键词，一打就开；点列头按名称、日期、类型、大小排好；还能自定义命令（也可放进文件的右键菜单）、收藏快捷键和插件的功能 |
 | 🔎 | [任务栏搜索框](docs/使用说明.md#任务栏搜索框) ² | 在 Windows 10 / 11 任务栏上放一个 Win顺 的搜索框 |
@@ -87,7 +87,7 @@
 | 小工具 | `= 1+2*3` 计算（只打 `=` 列出算过的账），`12 inch to cm` 换算，`#ff8800` 颜色，还有时间戳、UUID、Base64、哈希 | 随包 |
 | 结束进程 | `kill 进程名` | 随包 |
 | [系统开关](docs/使用说明.md#系统开关) | 深色模式、蓝牙、WLAN、音量等一键切换：`关蓝牙`、`静音`、`音量 30`、`保持唤醒 1小时`；还有 `关机`、`重启`、`锁屏`（关机、重启要先确认，可单独关掉） | 随包，默认关 |
-| [截图与录屏](docs/使用说明.md#截图) | 截图、标注、打码、聚光灯、长截图、拼图、贴图（可分组）、截图翻译、录屏和 GIF、演示白板 | 随安装包附带，插件库更新 |
+| [截图与录屏](docs/使用说明.md#截图) | 截图、标注、打码、聚光灯、长截图、拼图、贴图（可分组、可屏蔽文字或仅找回历史截图）、截图翻译、录屏和 GIF、演示白板 | 随安装包附带，插件库更新 |
 | [图片文字搜索](docs/使用说明.md#图片文字搜索) | 搜图片和扫描件里的字，或 `ocr 关键词` | 插件库 |
 | [按意思找](docs/使用说明.md#ai-与模型) | `? 去年报销的规定`，不记得原词也能按意思找到文档 | 插件库 |
 | [翻译](docs/使用说明.md#ai-与模型) | `tr 句子` 翻译，`dict 单词` 查离线英汉词典，`dict ねこ` 查离线日英词典，`aidict 单词` 用 AI 解释；在线翻译默认用智谱 GLM 免费模型，截图翻译也用它 | 插件库 |
@@ -97,7 +97,7 @@
 | 局域网传输 | `传`，和开着 [LocalSend](https://localsend.org) 的手机、电脑互传文件 | 插件库 |
 | [剪贴板同步](src/sync-plugin/package/README.md) | 在自己的几台 Windows 电脑和 Mac（[Mac顺](https://github.com/LingCore/MacShun)）之间同步剪贴板：这边复制，那边直接粘贴文字、图片、文件；端到端加密，不用账号；`同步` 看设备、加新设备 | 插件库 |
 | 休息提醒 | 定时提醒休息，`休息` 看还有多久 | 插件库 |
-| [鼠标手势](src/gestures-plugin/package/README.md) | 按住右键（或中键、侧键，还有组合手势）画一下：后退、关窗口、切标签页；选中文字再画或按快捷键：复制、搜索、翻译，也可以让它在选中后弹出工具条；画圈、屏幕角落、屏幕边、贴边滚轮调音量亮度、右键+滚轮、按程序设置，关机重启先倒数；`手势` 暂停 | 插件库 |
+| [鼠标手势](src/gestures-plugin/package/README.md) | 按住右键（或中键、侧键，还有组合手势）画一下：后退、关窗口、切标签页；选中文字再画或按快捷键：复制、搜索、翻译，也可以让它在选中后弹出工具条；画圈、屏幕角落、屏幕边、贴边滚轮调音量亮度、右键+滚轮、按程序/程序分组设置，关机重启先倒数；`手势` 暂停 | 插件库 |
 | 缩写展开 | 在任何地方打 `cmd` 再按空格就换成 `command`，缩写和内容自己设，紧接着按退格撤回；`缩写` 列出、暂停 | 插件库 |
 | [两步验证码](src/otp-plugin/package/README.md) | `otp github` 列出登录要的 6 位验证码和剩余秒数，回车复制，不进剪贴板历史；能从 Bitwarden、2FAS、Aegis、谷歌验证器等导入，密钥加密存在本机，不联网 | 插件库 |
 | 资源管理器标签页 | 新开的资源管理器窗口并成标签页，`Ctrl+Shift+T` 找回刚关掉的标签页，还能在下次登录后打开上次的标签页（Windows 11 22H2 起） | 插件库 |
@@ -107,6 +107,7 @@
 | [云备份](docs/使用说明.md#外观设置和备份) | 设置自动备份到 WebDAV（坚果云、NAS）或 GitHub 私有仓库，`cloud` 立即备份；云端的备份可选内容恢复、存到本机或删除 | 插件库 |
 | 开发工具 | `json` 格式化、压缩、转义剪贴板里的 JSON，`Enter` 打开树形窗口查看、搜索键名和值；直接粘贴 JSON 也认 | 插件库 |
 | [模型预览](src/modelview-plugin/package/README.md) | 打开 FBX、OBJ 模型，旋转、平移、缩放着看；在搜索结果里右键选“预览模型”，也可以在窗口里打开开关，让双击直接打开；`模型` 开窗 | 插件库 |
+| [媒体预览增强](src/media-plugin/package/README.md) | 为空格预览补充独立进程 FFmpeg 解码器：自动接管系统播不了的索尼 H.265 10-bit 4:2:2 + LPCM MP4、MKV/MOV/MXF/ProRes 及高精度 WAV，关窗即释放全部内存 | 插件库 |
 | [麦克风反馈](src/mic-feedback-plugin/package/README.md) | 说话时在屏幕底部实时显示紧凑的本机麦克风波形条与占用程序图标；仅本机信号，不录制、不上传 | 插件库 |
 
 想自己写插件：零代码的 `plugin.json`、任意语言的脚本都行，附 Python / PowerShell / C++ SDK，并支持零依赖的主程序原生界面（`hostUi`），见 [插件文档](docs/plugins.md)。
@@ -159,7 +160,7 @@
 |---|---|
 | **安装版** `WinShun-版本号-x64-setup.exe` | 大多数人。选“为所有用户安装”（管理员账户默认就是它，一个人用的电脑也一样）：带索引服务，最快；“只为我安装”给没有管理员权限的账户，只索引你选的文件夹 |
 | **便携版** `WinShun-版本号-x64-portable.zip` | 不想安装。解压后运行 `WinShun.exe`，设置和索引都在旁边的 `data` 文件夹，可以整个带走；不要了就在设置 › 常规里点“清理并退出”，再删文件夹 |
-| **离线安装版** `WinShun-版本号-x64-offline-setup.exe` | 没网的电脑（内网）。自带增强文字识别组件，和除“本地模型”外的官方插件：插件库连不上时，设置 › 插件 › 插件库就列出安装包自带的这一份 |
+| **离线安装版** `WinShun-版本号-x64-offline-setup.exe` | 没网的电脑（内网）。自带增强文字识别组件，和除“本地模型”和“媒体预览增强”外的官方插件：插件库连不上时，设置 › 插件 › 插件库就列出安装包自带的这一份 |
 | **Scoop** | `scoop bucket add winshun https://github.com/LingCore/WinShun`，再 `scoop install winshun` |
 | **WinGet** | `winget install LingCore.WinShun` |
 
@@ -209,33 +210,33 @@ winget install LingCore.WinShun
 
 ### 最近更新
 
-**0.99.18**
+**0.99.22**
 
-- ⌨️ **用 `Win+Shift+S` 打开 Win顺 截图**（截图与录屏 1.4.0，#820）：在截图设置里点“接管”就行，`Win+S` 照旧打开 Windows 搜索；🗜️ 截图能存成小得多的 WebP，🖼️ 选区边框可以加粗（#823），👕 晾衣绳在屏幕顶边哪里都能叫出来。
-- 🧮 **算出选中的算式**：在能打字的地方选中 `128*7+35=`，按一下快捷键，结果就写在后面；🕘 “最近修改”可以只看你选的几个文件夹；拖文件时收藏圆盘不再闪烁。
+- 🎬 **媒体预览增强插件**（媒体预览增强 1.0.0）：为空格预览和预览窗补充独立的 FFmpeg（LGPL）解码兜底，自动接管系统播不了的索尼 H.265 10-bit 4:2:2 + LPCM MP4、未装 HEVC/AV1 扩展的视频、MKV/MOV/MXF/ProRes 与高精度 WAV/FLAC，关窗立即退出释放全部内存；👀 打开/另存为对话框旁的搜索栏支持空框按空格、`Alt+P` 或中键快速预览文件（#836）。
+- ⚡ **HDR 截图更稳更快与交互修复**（截图与录屏 1.5.2）：HDR 抓屏改用 DXGI Desktop Duplication 消除显存泄漏，LUT 并行色调映射加预热降低延迟；修复快捷 OCR 气泡移至按钮时意外关闭（#838），并自动清扫遗留的 OCR/截图临时文件。
 
-详见 [0.99.18 发布说明](docs/release-notes/v0.99.18.md)。
+详见 [0.99.22 发布说明](docs/release-notes/v0.99.22.md)。
 
-**0.99.17**
+**0.99.21**
 
-- 🔑 **两步验证码**（插件库里的新插件，#812）：输入 `otp github`，回车就复制登录要的 6 位验证码，不进剪贴板历史；能从常用的密码管理器和验证器导入，密钥加密存在本机。
-- 📄 **没装阅读器也能按空格看到原样的 PDF**（#813）；🎵 音乐和录音按空格就能听；💧 截图加水印（#805）、🌫️ 真正糊开的模糊打码（#814）、↔️ 双向箭头（#811）。
+- ☁️ **云备份 WebDAV 真读写校验与流式进度上传**（云备份 1.4.0）：测试连接升级为真实读写探针，消除“测试通过、备份报 404”的假绿灯；新增可选 WebDAV 备份目录、逐级递归建目录、64 KB 流式分块上传实时进度条、Digest 认证与 429/5xx 限流重试。
+- 🔋 **启动 Win顺 时可选自动保持唤醒**（系统开关 1.5.0）：插件卡片新增默认关闭的自动保持唤醒开关，沿用屏幕常亮与合盖不睡眠设置；同时修复截图工具条样式面板贴到屏幕左侧（截图与录屏 1.5.1，#834 回归）及多处界面属性刷新遗漏（含鼠标手势 2.13.1）。
 
-详见 [0.99.17 发布说明](docs/release-notes/v0.99.17.md)。
+详见 [0.99.21 发布说明](docs/release-notes/v0.99.21.md)。
 
-**0.99.16**
+**0.99.20**
 
-- 🧩 **拼图**（截图与录屏 1.2.0，#802）：截图时按 `Alt+D`，几张截图、贴图拼成一张，竖着排、横着排、留白和背景都能调，再复制、保存或贴图。
-- 💾 **长截图可以另存为**；🔔 **插件有新版本，不打开设置也能知道**，托盘图标上有小红点；🔗 刚复制的长链接也能填进搜索框（#171）；关机被取消后插件不再被停用。
+- 📜 **长截图可读滚动查看**（截图与录屏 1.5.0 与主程序预览）：超长截图贴到屏幕、按空格预览或在剪贴板放大看时按可读宽度带滚动条打开，`Alt`+滚轮上下滚、`Shift`+滚轮横滚；📌 贴图快捷键支持在全部、不贴文字、仅历史截图间切换（#828）。
+- 🗂️ **鼠标手势程序分组与九宫格调窗口大小**（鼠标手势 2.13.0，#826、#829）：多个程序放进分组共用规则且单程序优先覆盖，自定义修饰键加鼠标键拖动移动或九宫格缩放窗口；同步适配 Rustyfiles 1.3.2+（#827）并修复全屏截图任务栏遮挡（#834）、预览提示遮挡（#833）与插件列表返回滚回顶部（#830）等问题。
 
-详见 [0.99.16 发布说明](docs/release-notes/v0.99.16.md)。
+详见 [0.99.20 发布说明](docs/release-notes/v0.99.20.md)。
 
-**0.99.15**
+**0.99.19**
 
-- ✂️ **长截图滚过头了，点“截到这里”**（截图与录屏 1.1.99）：往回滚到想要的结尾，点一下就去掉多出来的那段，鼠标停在按钮上时预览里先压暗给你看。
-- 🪟 **贴图的右键菜单里能调透明度**；🖱️ **还没框选时，鼠标中键、侧键也能对鼠标下的窗口执行设好的动作**，和按 Enter 一样；🎄 圣诞、春节主题切换范围时角上的图片不再跟着变。
+- ⚡ **首次搜索更快、更省内存**（#822）：搜索加速表改为按需构建，在 317 万项真实索引上冷启动首次搜索内存下降约 11 MB、耗时降低 24%–31%。
+- 🛡️ **开机自启与托盘更稳**：校验计划任务触发器与 `StartupApproved` 拦截并自动修复过期用户标识，登录时托盘图标自动重试；修复截图选中标注变黑（截图与录屏 1.4.1，#824）、Win10 圆角说明（#825），并在备份设置页新增云备份（WebDAV / GitHub）直达入口。
 
-详见 [0.99.15 发布说明](docs/release-notes/v0.99.15.md)。以往版本见 [Releases](https://github.com/LingCore/WinShun/releases)。
+详见 [0.99.19 发布说明](docs/release-notes/v0.99.19.md)。以往版本见 [Releases](https://github.com/LingCore/WinShun/releases)。
 
 
 
@@ -386,7 +387,7 @@ Some plugins come with WinShun; the rest are installed when you want them from *
 | LAN transfer | `ls ` to send files to and from phones and PCs running [LocalSend](https://localsend.org) | Plugin library |
 | [Clipboard sync](src/sync-plugin/package/README.md) | Copy on one of your Windows PCs or Macs ([Mac顺](https://github.com/LingCore/MacShun)), paste on another: text, pictures, files; end to end encrypted, no account; `sync` lists the devices and lets a new one in | Plugin library |
 | Break reminder | Reminds you to take breaks; `break` shows the time left | Plugin library |
-| [Mouse gestures](src/gestures-plugin/package/README.md) | Hold the right button (or the middle or a side button, or a chord) and draw: back, close the window, switch tabs; select text, then draw or press a shortcut: copy, search, translate, or have a toolbar come up beside it; circles, screen corners and edges, the wheel at an edge for volume or brightness, the wheel with the right button, rules per program, a countdown before shutting down; `gestures` pauses them | Plugin library |
+| [Mouse gestures](src/gestures-plugin/package/README.md) | Hold the right button (or the middle or a side button, or a chord) and draw: back, close the window, switch tabs; select text, then draw or press a shortcut: copy, search, translate, or have a toolbar come up beside it; circles, screen corners and edges, the wheel at an edge for volume or brightness, the wheel with the right button, rules per program or program group, a countdown before shutting down; `gestures` pauses them | Plugin library |
 | Text expander | Type `cmd` and a space anywhere and it becomes `command`, with abbreviations of your own; Backspace right after takes it back; `expander` lists and pauses them | Plugin library |
 | [Two-step codes](src/otp-plugin/package/README.md) | `otp github` lists the 6-digit sign-in code with the seconds left, Enter copies it, out of the clipboard histories; imports from Bitwarden, 2FAS, Aegis, Google Authenticator and others, the keys encrypted on this PC and never online | Plugin library |
 | Explorer tabs | New File Explorer windows open as tabs, `Ctrl+Shift+T` brings back the tab just closed, and the tabs from last time come back after a logon (Windows 11 22H2 or newer) | Plugin library |
@@ -396,6 +397,7 @@ Some plugins come with WinShun; the rest are installed when you want them from *
 | [Cloud backup](docs/features.en.md#looks-and-settings) | Keeps the settings backup on a WebDAV server or in a private GitHub repository; `cloud` backs up; the cloud's backups restore with a choice of parts, save to this PC or are removed | Plugin library |
 | Developer tools | `json` formats, minifies or escapes the JSON on the clipboard, `Enter` opens a tree to browse and search it; JSON pasted into the box works too | Plugin library |
 | [Model preview](src/modelview-plugin/package/README.md) | Look at an FBX or OBJ model: turn, move and zoom it; right-click a result for Preview model, or turn on the switch in the window to have a double-click open it; `model` opens the window | Plugin library |
+| [Media preview](src/media-plugin/package/README.md) | Isolated FFmpeg (LGPL) fallback decoder for Space and `Alt+P` previews: takes over Sony H.265 10-bit 4:2:2 + LPCM MP4, MKV/MOV/AV1/ProRes and high-bit-depth WAV/FLAC when Windows cannot play them, exiting on close to free all memory | Plugin library |
 | [Microphone feedback](src/mic-feedback-plugin/package/README.md) | Shows a compact live local microphone waveform overlay and active app icon at the bottom of the screen; local input only, never records or uploads | Plugin library |
 
 Write your own: a zero-code `plugin.json` or scripts in any language, with SDKs for Python, PowerShell and C++ plus zero-SDK host-rendered native UI (`hostUi`). See [docs/plugins.en.md](docs/plugins.en.md).
@@ -448,7 +450,7 @@ Get it from the [Releases page](https://github.com/LingCore/WinShun/releases/lat
 |---|---|
 | **Setup** `WinShun-<version>-x64-setup.exe` | Most people. Take “for all users” (the default for an administrator account, also on a computer only you use): it comes with the index service, the fastest; “for me only” is for accounts without administrator rights and indexes only the folders you choose |
 | **Portable** `WinShun-<version>-x64-portable.zip` | No installer. Unzip and run `WinShun.exe`; settings and index live in the `data` folder beside it, so the whole folder can travel |
-| **Offline setup** `WinShun-<version>-x64-offline-setup.exe` | PCs without internet (an intranet). Includes enhanced text recognition and the official plugins except Local models: when the plugin library cannot be reached, Settings › Plugins › Plugin library lists the setup's own copy |
+| **Offline setup** `WinShun-<version>-x64-offline-setup.exe` | PCs without internet (an intranet). Includes enhanced text recognition and the official plugins except Local models and Media preview: when the plugin library cannot be reached, Settings › Plugins › Plugin library lists the setup's own copy |
 | **Scoop** | `scoop bucket add winshun https://github.com/LingCore/WinShun`, then `scoop install winshun` |
 | **WinGet** | `winget install LingCore.WinShun` |
 
@@ -498,33 +500,33 @@ Standard and portable packages install enhanced text recognition on demand. Open
 
 ### What's new
 
-**0.99.18**
+**0.99.22**
 
-- ⌨️ **`Win+Shift+S` for WinShun's screenshot** (Screenshot and recording 1.4.0, #820): click Take over in the capture settings; `Win+S` still opens Windows search. 🗜️ Screenshots can be saved as much smaller WebP files, 🖼️ the selection frame can be thicker (#823), and 👕 the clothesline comes from anywhere along the top edge.
-- 🧮 **Answer the selected sum**: select `128*7+35=` wherever you can type, press a shortcut, and the result is written after it; 🕘 Recently modified can list only the folders you choose; the favorites pie no longer flickers while you drag a file.
+- 🎬 **Media preview plugin with FFmpeg fallback** (Media preview 1.0.0): optional isolated FFmpeg (LGPL) decoder for Space and `Alt+P` previews, automatically taking over Sony H.265 10-bit 4:2:2 + LPCM MP4, HEVC/AV1 without Windows extensions, MKV/MOV/MXF/ProRes, and high-bit-depth WAV/FLAC and freeing all memory on close; 👀 Open / Save dialog search bar now supports quick file preview via empty-box `Space`, `Alt+P`, middle-click, or context menu (#836).
+- ⚡ **Faster, leak-free HDR screenshots & hover fixes** (Screenshot and recording 1.5.2): switches HDR grabs to DXGI Desktop Duplication to eliminate WGC VRAM leaks with LUT + parallel tone mapping and warm-up; keeps the quick OCR bubble and settings notice open while hovering buttons (#838) and sweeps stale OCR/capture temp files with storage breakdown diagnostics.
 
-See the [0.99.18 release notes](docs/release-notes/v0.99.18.md).
+See the [0.99.22 release notes](docs/release-notes/v0.99.22.md).
 
-**0.99.17**
+**0.99.21**
 
-- 🔑 **Two-step codes** (a new plugin in the library, #812): type `otp github` and Enter copies the 6-digit sign-in code, out of the clipboard histories; it imports from the usual password managers and authenticators and keeps the keys encrypted on this PC.
-- 📄 **Space shows a PDF as it is, no reader needed** (#813); 🎵 Space plays music and recordings; 💧 watermarks on screenshots (#805), 🌫️ a blur that really blurs (#814) and ↔️ double arrows (#811).
+- ☁️ **Real WebDAV verification & streaming progress in Cloud Backup** (Cloud Backup 1.4.0): Test connection now runs a real multistatus + folder + 2-byte write/delete probe (eliminating false-positive 404s on backup); adds an optional WebDAV backup subfolder, recursive `MKCOL`, 64 KB chunked streaming uploads with live progress bars, Digest auth, and 429/5xx retry backoff.
+- 🔋 **Optional keep-awake on startup** (System switches 1.5.0): opt-in Keep awake when WinShun starts switch on the System switches card; also fixes the screenshot style panel sticking to the screen's left edge (Screenshot and recording 1.5.1, #834 regression) and emits missing UI property notifications across Capture, Gestures (2.13.1), and Launcher.
 
-See the [0.99.17 release notes](docs/release-notes/v0.99.17.md).
+See the [0.99.21 release notes](docs/release-notes/v0.99.21.md).
 
-**0.99.16**
+**0.99.20**
 
-- 🧩 **Collage** (Screenshot and recording 1.2.0, #802): press `Alt+D` in a capture to lay several screenshots and pins out as one picture, down or across, with the space and background you like, then copy, save or pin it.
-- 💾 **Save as for long screenshots**; 🔔 **plugin updates noticed without opening the settings**, with the dot on the tray icon; 🔗 a long link just copied fills the search box too (#171); a shutdown called off no longer leaves plugins turned off.
+- 📜 **Scrollable viewports for long screenshots** (Screenshot and recording 1.5.0 and built-in previews): long pictures open at a readable width with scrollbars in pins, Space preview, and Clipboard viewer (`Alt`+wheel vertically, `Shift`+wheel horizontally); 📌 choose All, No text, or Screenshots only for the pin shortcut (#828).
+- 🗂️ **Program groups & 3×3 window resize in Mouse gestures** (Mouse gestures 2.13.0, #826, #829): group apps to share gesture and wheel rules with single-program override, drag to move or 3×3-resize windows with customizable modifier + mouse combos; adds Rustyfiles 1.3.2+ support (#827) and fixes full-screen taskbar overlay (#834), preview header tooltips (#833), and plugin list scroll restore (#830).
 
-See the [0.99.16 release notes](docs/release-notes/v0.99.16.md).
+See the [0.99.20 release notes](docs/release-notes/v0.99.20.md).
 
-**0.99.15**
+**0.99.19**
 
-- ✂️ **Scrolled too far in a long screenshot? Cut here** (Screenshot and recording 1.1.99): scroll back to where it should end and one click drops the extra; with the pointer on the button the preview darkens it first.
-- 🪟 **Opacity in a pin's menu**; 🖱️ **before you select an area, the middle and side mouse buttons act on the window under the pointer**, as Enter does; 🎄 in the Christmas and Spring Festival themes the corner pictures no longer change as you switch scope.
+- ⚡ **Faster, lighter first search** (#822): search acceleration tables are built lazily on first use, cutting cold-search peak private memory by ~11 MB and cold query time by 24%–31% on a 3.17M-entry index.
+- 🛡️ **More reliable startup & tray**: verifies logon triggers and `StartupApproved` blocks with automatic repair, retries tray icon registration at logon, fixes selected capture annotations turning black (Screenshot and recording 1.4.1, #824), clarifies Win10 rounded corners (#825), and adds a direct Cloud Backup (WebDAV / GitHub) row in Settings.
 
-See the [0.99.15 release notes](docs/release-notes/v0.99.15.md). Earlier versions are on [Releases](https://github.com/LingCore/WinShun/releases).
+See the [0.99.19 release notes](docs/release-notes/v0.99.19.md). Earlier versions are on [Releases](https://github.com/LingCore/WinShun/releases).
 
 
 

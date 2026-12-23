@@ -1592,6 +1592,7 @@ Window {
                 return
             }
             plugins.expand(pluginId) // its settings are what was asked for
+            pluginGridY = 0
             layoutNow()
             revealRow(card)
             plugins.reveal(pluginId)
@@ -1617,29 +1618,23 @@ Window {
             return
         const targetTab = tab ?? 0
         const previousY = flick.contentY
+        const onTarget = !searching && currentPage === pluginsPage && currentTab === targetTab
         flick.stopScrolling()
         edgeGate.cancel()
         if (open) {
-            if (targetTab === 1)
-                galleryGridY = previousY
-            else
-                pluginGridY = previousY
+            if (targetTab === 1) galleryGridY = previousY; else pluginGridY = previousY
             flick.contentY = 0
-            if (visible && !searching && currentPage === pluginsPage && currentTab === targetTab) {
-                navHistory.updateScroll(previousY)
-                recordPlace(0)
-                edgeGate.noteSwitched(0)
-            }
+            if (onTarget) { navHistory.updateScroll(previousY); recordPlace(0); edgeGate.noteSwitched(0) }
             return
         }
         const savedY = targetTab === 1 ? galleryGridY : pluginGridY
-        if (visible && !searching && currentPage === pluginsPage && currentTab === targetTab) {
-            navHistory.updateScroll(previousY)
-            recordPlace(savedY)
-            edgeGate.noteSwitched(0)
-        }
-        layoutNow()
-        Qt.callLater(() => flick.contentY = Math.max(0, Math.min(savedY, flick.contentHeight - flick.height)))
+        if (onTarget) { navHistory.updateScroll(previousY); recordPlace(savedY); edgeGate.noteSwitched(0) }
+        Qt.callLater(() => {
+            if (searching || currentPage !== pluginsPage || currentTab !== targetTab || pluginDetailActive) return
+            layoutNow()
+            flick.contentY = Math.max(0, Math.min(savedY, flick.contentHeight - flick.height))
+            navHistory.updateScroll(flick.contentY)
+        })
     }
     function showPluginLibrary(pluginId) {
         pageItem(pluginsPage)?.parts.pluginGallerySection?.closeDetail()
@@ -2608,7 +2603,7 @@ Window {
                     readonly property bool on: window.editor.backupFolder.length > 0
 
                     title: qsTr("自动备份设置")
-                    tip: qsTr("选同步盘里的文件夹（OneDrive、坚果云，或用 alist、RaiDrive 挂载的 WebDAV 盘），备份就跟着同步到云上。")
+                    tip: qsTr("选同步盘里的文件夹（OneDrive、坚果云等），备份会跟着同步到云上；要直连 WebDAV 或 GitHub 私有仓库，请用下方的“云备份”插件。")
                     keywords: qsTr("备份;同步;云;WebDAV;坚果云;OneDrive;网盘;导出;backup;sync").split(";")
                     unlocks: [backupKeepRow]
                     description: !on ? qsTr("设置有变化时自动备份到你选的文件夹")
@@ -2661,18 +2656,31 @@ Window {
                 }
 
                 SettingRow {
+                    objectName: "cloudBackupRow"
+                    title: qsTr("云备份（WebDAV / GitHub）")
+                    keywords: qsTr("云备份;WebDAV;坚果云;Nextcloud;NAS;alist;GitHub;云端;备份;同步;cloud;backup;sync").split(";")
+                    description: !window.backup.cloud.installed ? qsTr("安装官方“云备份”插件，可将设置和收藏自动备份并同步到 WebDAV（坚果云、NAS 等）或 GitHub 私有仓库")
+                               : !window.backup.cloud.enabled ? qsTr("“云备份”插件未开启：在插件卡片上打开并填好 WebDAV 或 GitHub 私有仓库地址即可使用")
+                               : window.backup.cloud.ready ? qsTr("已配置 WebDAV / GitHub：在“云备份”插件卡片上可查看状态、立即备份或修改地址")
+                               : qsTr("已安装“云备份”插件：填上 WebDAV（坚果云、NAS 等）或 GitHub 私有仓库地址即可使用")
+                    FlatButton {
+                        dpr: window.dpr
+                        objectName: "cloudBackupButton"
+                        text: window.backup.cloud.installed ? qsTr("去设置") : qsTr("去插件库")
+                        onClicked: window.showPluginPage("winshun.cloudbackup")
+                    }
+                }
+                SettingRow {
                     id: syncRow
                     objectName: "settingsSyncRow"
-
                     readonly property var sync: window.backup.sync
                     readonly property var others: sync.others ?? []
-
                     title: qsTr("多台电脑同步")
                     tip: qsTr("同步收藏、快捷键、外观等设置和插件里的选项。不同步：搜哪些盘和文件夹、代理、界面大小、剪贴板历史、装了哪些插件和开没开、截图插件自己的设置。别的电脑的改动合进来之前，这台电脑原来的设置先存一份到数据文件夹的 backups 里。")
-                    keywords: qsTr("同步;多台电脑;公司电脑;家里;换电脑;云;sync").split(";")
+                    keywords: qsTr("同步;多台电脑;公司电脑;家里;换电脑;云;WebDAV;GitHub;坚果云;云备份;sync;cloud").split(";")
                     description: {
                         if (!window.editor.settingsSync)
-                            return qsTr("几台电脑的收藏和设置保持一致，改一台，另一台几分钟内跟着变")
+                            return qsTr("几台电脑的收藏和设置保持一致，改一台，另一台几分钟内跟着变；可用同步盘文件夹，或通过上方“云备份”插件走 WebDAV / GitHub")
                         if ((sync.problem ?? "").length > 0)
                             return qsTr("没有同步成功：%1").arg(sync.problem)
                         if (!sync.place)
@@ -3943,7 +3951,9 @@ Window {
                 SettingRow {
                     title: qsTr("圆角", "appearance setting")
                     keywords: qsTr("圆角;直角;方角;尖角;Win10;Windows 10;win10风格;经典;corner;rounded;square").split(";")
-                    description: qsTr("直角时窗口、菜单、按钮和输入框都不带圆角，和 Windows 10 一样")
+                    description: SystemTheme.nativeWindowBorder
+                        ? qsTr("直角时窗口、菜单、按钮和输入框都不带圆角，和 Windows 10 一样")
+                        : qsTr("只影响按钮、输入框和卡片；Windows 10 上窗口和菜单外框固定为直角")
 
                     ScopeTabs {
                         readonly property var corners: ["round", "square"]
@@ -6512,8 +6522,8 @@ Window {
                     title: qsTr("预览快捷键")
                     keywords: qsTr("预览;快捷键;空格;Space;Alt+P;QuickLook;preview;shortcut").split(";")
                     values: [window.editor.previewHotkey]
-                    tip: qsTr("鼠标中键点一行也行。可直接录制空格：刚输入完时空格照常输入，选过结果或打开预览后才开关预览；Shift+空格始终输入空格。Backspace 清除，Esc 取消。")
-                    description: qsTr("在搜索结果里按它预览选中的文件，再按一次关闭")
+                    tip: qsTr("鼠标中键点一行也行，对话框旁的搜索框同样生效（空框时也可直接按空格）。可直接录制空格：刚输入完时空格照常输入，空框、选过结果或打开预览后才开关预览；Shift+空格始终输入空格。Backspace 清除，Esc 取消。")
+                    description: qsTr("在搜索结果和对话框搜索框里按它预览选中的文件，再按一次关闭")
 
                     FlatButton {
                         dpr: window.dpr
@@ -8437,8 +8447,9 @@ Window {
 
                 SettingRow {
                     title: qsTr("Ctrl+G 转到文件管理器的文件夹")
-                    keywords: qsTr("跳转;转到;对话框;另存为;打开文件;资源管理器;Total Commander;Directory Opus;jump").split(";")
+                    keywords: qsTr("跳转;转到;对话框;另存为;打开文件;资源管理器;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles;jump").split(";")
                     description: qsTr("在“打开”“另存为”里按 Ctrl+G，转到文件管理器当前的文件夹")
+                    tip: qsTr("支持资源管理器、Total Commander、Directory Opus、XYplorer、Pulse、OneCommander、Arke（0.11 及以上）、Tessoa（0.22 及以上）和 Rustyfiles；开着多个窗口或标签时，连续按 Ctrl+G 依次切换")
 
                     ToggleSwitch {
                         dpr: window.dpr
@@ -8589,7 +8600,7 @@ Window {
 
                 SettingRow {
                     title: qsTr("对话框自动转到文件管理器的文件夹")
-                    keywords: qsTr("自动跳转;跟随;对话框;另存为;资源管理器").split(";")
+                    keywords: qsTr("自动跳转;跟随;对话框;另存为;资源管理器;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles").split(";")
                     unlocks: [dialogAutoJumpWhenRow]
                     description: qsTr("不用按 Ctrl+G，对话框自己转到文件管理器当前的文件夹")
 

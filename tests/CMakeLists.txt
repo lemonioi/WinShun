@@ -137,6 +137,17 @@ winshun_test(tst_modelview
                 WS_MODELS_MANIFEST="${CMAKE_BINARY_DIR}/generated/winshun.models.json"
     DEPENDS tst_modelview_app WinShunModels)
 
+# winshun.media: MP4/hvcC/LPCM/WAV container probe, plugin manifest, and
+# isolated FFmpeg fallback decoding (Sony 10-bit 4:2:2 HEVC + LPCM MP4, 32-bit float WAV, damaged files).
+winshun_test(tst_mediapreview
+    SOURCES app/MediaProbe.cpp app/MediaProbe.h app/MediaDecoderClient.cpp app/MediaDecoderClient.h
+    INCLUDES app plugins-common
+    LIBRARIES wsplugin Qt6::Gui
+    DEFINITIONS WS_MEDIA_MANIFEST="${CMAKE_BINARY_DIR}/generated/winshun.media.json"
+                WS_MEDIA_HELPER_EXE="$<TARGET_FILE:WinShunMediaDecode>"
+    DEPENDS WinShunMediaDecode
+    PROPERTIES TIMEOUT 90)
+
 winshun_test(tst_ocrsearch
     LIBRARIES wsocrsearch wsplugin miniz
     DEFINITIONS WINSHUN_OCR_MANIFEST="${CMAKE_BINARY_DIR}/generated/winshun.ocr-search.json" WINSHUN_OCR_APP_DIR="${ocr_app_dir}"
@@ -163,6 +174,7 @@ winshun_app_test(tst_clipboardclear 90 --preview-results --clipboard-clear --ren
 winshun_test(tst_querysyntax LIBRARIES wscore)
 
 winshun_test(tst_fuzzymatch LIBRARIES wscore)
+winshun_test(tst_searchaccel LIBRARIES wscore)
 winshun_test(tst_packagedapp LIBRARIES wscore)
 # The types and folders listed first (Settings::preferredTypes, preferredFolders).
 winshun_test(tst_preferred LIBRARIES wscore)
@@ -213,6 +225,7 @@ winshun_app_test(tst_onboarding 90 --probe-runtime --onboarding-probe fresh --re
 
 # The settings search finds, without their pages, what the pages have (GitHub #807); the last few pages stay, no more.
 winshun_app_test(tst_settingssearch 90 --probe-runtime --settings-search-check --renderer d3d11)
+winshun_app_test(tst_plugindetailscroll 90 --preview-settings --plugin-detail-scroll --renderer d3d11)
 
 # When a portable copy offers to update the index service it installed (GitHub #243).
 winshun_test(tst_serviceupdate INCLUDES app)
@@ -400,12 +413,15 @@ winshun_test(tst_settings
 winshun_test(tst_capturesettings
     SOURCES capture-plugin/CaptureSettings.cpp capture-plugin/OcrBubbleWatch.cpp app/platform/IniStore.cpp capture/PinGroups.cpp
     INCLUDES capture-plugin capture app core
-    LIBRARIES Qt6::Gui Qt6::Qml user32)
+    LIBRARIES Qt6::Gui Qt6::Qml dwmapi user32)
 
 # The screen capture's geometry, HDR mapping and state machine (src/capture),
 # without windows.
 winshun_test(tst_capture SOURCES capture/CaptureSession.cpp capture/AnnotationModel.cpp LIBRARIES wscapture Qt6::Qml)
 # Qt6::Qml only for QML_ELEMENT's macros: no QML imports to look for.
+
+# HDR scRGB -> sRGB tone mapping parity & speed, and warm HDR Grabber trimming.
+winshun_test(tst_hdr LIBRARIES wscapture pdh)
 
 # Space-hold-to-move gestures in CaptureSession (selection drag, resize, annotations).
 winshun_test(tst_capturespace SOURCES capture/CaptureSession.cpp capture/AnnotationModel.cpp LIBRARIES wscapture Qt6::Qml)
@@ -506,7 +522,9 @@ qt_add_executable(tst_appearance tst_appearance.cpp
     ${PROJECT_SOURCE_DIR}/src/app/platform/WindowEffects.cpp
     ${PROJECT_SOURCE_DIR}/src/app/platform/Foreground.cpp)
 target_include_directories(tst_appearance PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${PROJECT_SOURCE_DIR}/src/core)
-target_compile_definitions(tst_appearance PRIVATE WINSHUN_QML_DIR="${PROJECT_SOURCE_DIR}/src/app/qml")
+target_compile_definitions(tst_appearance PRIVATE
+    WINSHUN_QML_DIR="${PROJECT_SOURCE_DIR}/src/app/qml"
+    WINSHUN_CAPTURE_QML_DIR="${PROJECT_SOURCE_DIR}/src/capture-plugin/qml")
 qt_add_resources(tst_appearance "phosphor"
     PREFIX /fonts
     BASE "${PROJECT_SOURCE_DIR}/third_party/phosphor"
@@ -739,6 +757,15 @@ winshun_test(tst_switchplugin
 # Win+S / Win+V and Explorer's DisabledHotkeys (platform/WinV): the decision and
 # the registry writes, in HKCU redirected to a scratch key (never the real one).
 winshun_test(tst_winkeys SOURCES app/platform/WinV.cpp app/platform/Integrity.cpp INCLUDES app/platform LIBRARIES wscore advapi32)
+
+# Autostart task, LogonTrigger checks, StartupApproved\Run and diagnostics
+# (platform/Shell.cpp): tested against a temporary task name and scratch HKCU
+# keys, never touching the user's real WinShun autostart entries.
+winshun_test(tst_autostart
+    SOURCES app/platform/Shell.cpp app/platform/FileManagers.cpp app/platform/IniStore.cpp
+            app/platform/FolderViewHit.cpp app/platform/Integrity.cpp
+    INCLUDES app
+    LIBRARIES wscore Qt6::Gui ole32 oleaut32 oleacc shell32 shlwapi user32 advapi32 taskschd userenv)
 
 # Explorer's 贴到屏幕（Win顺）(src/app/platform/ShellMenu): a verb for each
 # picture extension, earlier versions' taken away, nothing empty left behind.

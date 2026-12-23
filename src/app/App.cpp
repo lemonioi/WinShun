@@ -34,6 +34,7 @@
 #include "Favorites.h"
 #include "FileIconProvider.h"
 #include "FilePreview.h"
+#include "VideoView.h"
 #include "QuickLook.h"
 #include "ThumbnailProvider.h"
 #include "ClipThumbnailProvider.h"
@@ -446,6 +447,8 @@ App::App()
 App::~App()
 {
     FilePreview::setDiagnosticsExporter({});
+    VideoView::setFallbackDecoder({});
+    VideoView::setPluginOpener({});
     // Hidden first, while everything it reaches is still there: its reset
     // (SettingsWindow.resetForReopen) then, never from inside its destructor.
     if (m_settingsWindow)
@@ -525,9 +528,15 @@ App::~App()
         m_settingsQml->setIncubationController(nullptr);
         m_settingsQml.reset();
     }
+    if (m_dialogPreview) {
+        m_dialogPreview->close();
+        delete m_dialogPreview->window();
+    }
     delete m_barWindow;
     delete m_clipWindow;
     m_dialogBar.reset(); // after its window
+    m_dialogPreview.reset(); // after the bar
+    m_dialogPreviewFrame.reset();
     m_serviceNav.reset(); // after the two that use it (members would go the other way round)
 }
 
@@ -541,6 +550,10 @@ bool App::start(const StartOptions& options)
     m_settingsProbe = options.settingsProbe;
     m_mcpPipe = options.mcpPipe;
     ocr::setComponentsRoot(Settings::dataDir() + u"/components"_s);
+    if (QThreadPool* global = QThreadPool::globalInstance()) {
+        const QString root = ocr::componentsRoot();
+        global->start([root] { ocr::sweepLeftovers(root); });
+    }
     const bool firstRun = !Settings::exists();
     // Updated from a version without the clipboard history: tell about it once.
     const bool clipboardIsNew = !firstRun && !Settings::hasClipboardSettings();
@@ -936,6 +949,15 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     FilePreview::setDiagnosticsExporter([this](std::function<void(const QString&)> done) {
         exportDiagnostics(std::move(done));
     });
+    // Fallback media decoder (winshun.media plugin, FFmpeg LGPL) for videos and
+    // sounds Windows' Media Foundation cannot play (e.g. Sony 10-bit 4:2:2 H.265 + LPCM).
+    VideoView::setFallbackDecoder([this]() -> QString {
+        if (!m_pluginHost || !m_pluginHost->catalog().enabled(u"winshun.media"_s))
+            return {};
+        const plugin::Entry* entry = m_pluginHost->catalog().find(u"winshun.media"_s);
+        return entry ? QDir(entry->dir).filePath(u"WinShunMediaDecode.exe"_s) : QString();
+    });
+    VideoView::setPluginOpener([this] { showPluginSettings(u"winshun.media"_s); });
     m_launcher
         = std::make_unique<Launcher>(m_index.get(), m_apps.get(), m_places.get(), m_engine.get(), m_history.get());
     m_launcher->setFavorites(m_favorites.get());
@@ -2051,6 +2073,14 @@ QQuickWindow* App::createQuickLookWindow()
     return makePreviewWindow(*m_quickLook->preview(), m_quickLook.get(), m_quickLookFrame, u"QuickLook"_s);
 }
 
+// DialogBar's preview window (GitHub #836): made lazily the first time a row
+// in a file dialog's search bar is previewed, placed beside or above the bar.
+QQuickWindow* App::createDialogPreviewWindow()
+{
+    m_dialogPreview->addImageProviders(m_qml.get());
+    return makePreviewWindow(*m_dialogPreview, nullptr, m_dialogPreviewFrame, u"DialogPreview"_s);
+}
+
 QQuickWindow* App::makePreviewWindow(
     FilePreview& preview, QuickLook* quickLook, std::unique_ptr<WindowFrame>& frame, const QString& sizeGroup)
 {
@@ -2282,6 +2312,11 @@ void App::applyTheme()
         if (QQuickWindow* preview = m_quickLook->preview()->window())
             styleWindow(preview, SystemTheme::backdropAvailable());
         m_quickLook->preview()->setDark(dark);
+    }
+    if (m_dialogPreview) {
+        if (QQuickWindow* preview = m_dialogPreview->window())
+            styleWindow(preview, SystemTheme::backdropAvailable());
+        m_dialogPreview->setDark(dark);
     }
     if (m_settingsWindow)
         styleWindow(m_settingsWindow, SystemTheme::backdropAvailable());
@@ -2660,13 +2695,16 @@ void App::applySettings(bool initial)
         m_backup->setKeep(m_settings.backupKeep);
         m_backup->setFolder(m_settings.backupFolder);
     }
+    if (pluginsListChanged)
+        updateCloudBackupPlugin();
     if (m_sync
         && (pluginsListChanged
             || changed([](const Settings& s) { return std::tie(s.settingsSync, s.backupFolder, s.settingsSyncFavorites); }))) {
         // Besides the backup folder, settings sync can go through the cloud
-        // backup plugin once it is on and has an address.
+        // backup plugin once it is installed, on and has an address.
         const PluginConfig* cloud = m_settings.plugin(u"winshun.cloudbackup");
-        const bool throughCloud = cloud && cloud->enabled && std::ranges::any_of(cloud->settings, [](const auto& setting) {
+        const bool installedAndOn = !m_pluginHost || m_pluginHost->catalog().enabled(u"winshun.cloudbackup");
+        const bool throughCloud = installedAndOn && cloud && cloud->enabled && std::ranges::any_of(cloud->settings, [](const auto& setting) {
             return (setting.first == u"webdavUrl" || setting.first == u"githubRepo") && !setting.second.trimmed().isEmpty();
         });
         m_sync->configure(m_settings.settingsSync, m_settings.backupFolder, throughCloud, m_settings.settingsSyncFavorites);
@@ -2720,6 +2758,8 @@ void App::applySettings(bool initial)
     m_launcher->setFavoriteTiles(m_settings.favoriteTiles);
     m_launcher->setFavoriteTileLines(m_settings.favoriteTileLines);
     m_preview->setBuiltInOnly(m_settings.previewWith == u"builtin");
+    if (m_dialogPreview)
+        m_dialogPreview->setBuiltInOnly(m_settings.previewWith == u"builtin");
     m_launcher->setPreviewHotkey(m_settings.previewHotkey);
     m_launcher->setOpenHotkey(m_settings.openHotkey);
     m_launcher->setFileActions(m_settings.terminalHotkey, m_settings.resultPrograms);
@@ -2736,6 +2776,8 @@ void App::applySettings(bool initial)
         m_preview->setTextExtensions(m_settings.contentExtensions);
         if (m_quickLook)
             m_quickLook->preview()->setTextExtensions(m_settings.contentExtensions);
+        if (m_dialogPreview)
+            m_dialogPreview->setTextExtensions(m_settings.contentExtensions);
         m_clipboard->filePreview()->setTextExtensions(m_settings.contentExtensions);
     }
     m_clipboard->setNumberKeys(m_settings.clipboardNumberKeys);

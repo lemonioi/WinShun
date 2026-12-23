@@ -2075,6 +2075,10 @@
         <translation>Loading image…</translation>
     </message>
     <message>
+        <source>滚轮缩放 · Alt+滚轮 滚动 · 双击原尺寸 · Esc 关闭</source>
+        <translation>Wheel to zoom · Alt+wheel to scroll · Double-click for actual size · Esc to close</translation>
+    </message>
+    <message>
         <source>滚轮 / Ctrl+± 缩放 · 双击原尺寸 · Esc 关闭</source>
         <translation>Wheel / Ctrl+± to zoom · Double-click for actual size · Esc to close</translation>
     </message>
@@ -5788,6 +5792,18 @@
         <translation>Bundled</translation>
     </message>
     <message>
+        <source>来源：随 Win顺 提供（关闭即可停用，暂不支持单独卸载）</source>
+        <translation>Source: bundled with WinShun (switch off to disable; cannot be uninstalled separately yet)</translation>
+    </message>
+    <message>
+        <source>随 Win顺 一起提供，关闭即可停用，暂不支持单独卸载</source>
+        <translation>Bundled with WinShun; switch off to disable, cannot be uninstalled separately yet</translation>
+    </message>
+    <message>
+        <source>随包提供，暂不支持单独卸载</source>
+        <translation>Bundled — cannot be uninstalled separately</translation>
+    </message>
+    <message>
         <source>以管理员身份重新启动</source>
         <translation>Restart as administrator</translation>
     </message>
@@ -6451,6 +6467,14 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
         <translation>Bundled</translation>
     </message>
     <message>
+        <source>来源：随 Win顺 提供（关闭即可停用，暂不支持单独卸载）</source>
+        <translation>Source: bundled with WinShun (switch off to disable; cannot be uninstalled separately yet)</translation>
+    </message>
+    <message>
+        <source>随 Win顺 一起提供，关闭即可停用，暂不支持单独卸载</source>
+        <translation>Bundled with WinShun; switch off to disable, cannot be uninstalled separately yet</translation>
+    </message>
+    <message>
         <source>以管理员身份重新启动</source>
         <translation>Restart as administrator</translation>
     </message>
@@ -6631,6 +6655,10 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
     <message>
         <source>把插件文件夹或 .zip / .wsplugin 拖到这一页也能安装。</source>
         <translation>A plugin folder or a .zip / .wsplugin dropped on this page installs too.</translation>
+    </message>
+    <message>
+        <source>标有“随包”的插件随 Win顺 一起提供，关闭后停止对应功能，暂不支持单独卸载。</source>
+        <translation>Plugins marked “Bundled” come with WinShun; switch them off to stop them, as they cannot be uninstalled separately yet.</translation>
     </message>
     <message>
         <source>插件;扩展;关键字;命令;安装;位置;路径;文件夹;plugin;extension;folder;path</source>
@@ -9412,16 +9440,20 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Ctrl+G goes to the file manager’s folder</translation>
     </message>
     <message>
-        <source>跳转;转到;对话框;另存为;打开文件;资源管理器;Total Commander;Directory Opus;jump</source>
-        <translation>jump;go to;dialog;save as;open file;explorer;Total Commander;Directory Opus</translation>
+        <source>跳转;转到;对话框;另存为;打开文件;资源管理器;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles;jump</source>
+        <translation>jump;go to;dialog;save as;open file;explorer;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles</translation>
+    </message>
+    <message>
+        <source>支持资源管理器、Total Commander、Directory Opus、XYplorer、Pulse、OneCommander、Arke（0.11 及以上）、Tessoa（0.22 及以上）和 Rustyfiles；开着多个窗口或标签时，连续按 Ctrl+G 依次切换</source>
+        <translation>Works with File Explorer, Total Commander, Directory Opus, XYplorer, Pulse, OneCommander, Arke (0.11+), Tessoa (0.22+) and Rustyfiles; press Ctrl+G again to step through other open windows or tabs</translation>
     </message>
     <message>
         <source>对话框自动转到文件管理器的文件夹</source>
         <translation>File dialogs go to the file manager’s folder by themselves</translation>
     </message>
     <message>
-        <source>自动跳转;跟随;对话框;另存为;资源管理器</source>
-        <translation>auto jump;follow;dialog;save as;explorer</translation>
+        <source>自动跳转;跟随;对话框;另存为;资源管理器;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles</source>
+        <translation>auto jump;follow;dialog;save as;explorer;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles</translation>
     </message>
     <message>
         <source>什么时候转</source>
@@ -9914,6 +9946,10 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>直角时窗口、菜单、按钮和输入框都不带圆角，和 Windows 10 一样</source>
         <translation>Square corners on windows, menus, buttons and input fields, like Windows 10</translation>
+    </message>
+    <message>
+        <source>只影响按钮、输入框和卡片；Windows 10 上窗口和菜单外框固定为直角</source>
+        <translation>Applies to buttons, input fields and cards; window and menu frames stay square on Windows 10</translation>
     </message>
     <message>
         <source>圆角;直角;方角;尖角;Win10;Windows 10;win10风格;经典;corner;rounded;square</source>
@@ -10820,12 +10856,36 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Syncs favorites, settings such as shortcuts and appearance, and the plugins' options. Not synced: the drives and folders searched, the proxy, the interface size, clipboard history, which plugins are installed and on, and the screenshot plugin's own settings. Before another computer's changes are merged in, this computer's settings are saved to backups in the data folder.</translation>
     </message>
     <message>
-        <source>同步;多台电脑;公司电脑;家里;换电脑;云;sync</source>
-        <translation>sync;computers;office;home;new PC;cloud</translation>
+        <source>云备份（WebDAV / GitHub）</source>
+        <translation>Cloud Backup (WebDAV / GitHub)</translation>
     </message>
     <message>
-        <source>几台电脑的收藏和设置保持一致，改一台，另一台几分钟内跟着变</source>
-        <translation>Keeps favorites and settings the same on your computers: change one, and the others follow within minutes</translation>
+        <source>云备份;WebDAV;坚果云;Nextcloud;NAS;alist;GitHub;云端;备份;同步;cloud;backup;sync</source>
+        <translation>cloud backup;WebDAV;Nutstore;Nextcloud;NAS;alist;GitHub;cloud;backup;sync</translation>
+    </message>
+    <message>
+        <source>安装官方“云备份”插件，可将设置和收藏自动备份并同步到 WebDAV（坚果云、NAS 等）或 GitHub 私有仓库</source>
+        <translation>Install the official Cloud Backup plugin to automatically back up and sync settings and favorites to WebDAV (Nextcloud, NAS, etc.) or a private GitHub repository</translation>
+    </message>
+    <message>
+        <source>“云备份”插件未开启：在插件卡片上打开并填好 WebDAV 或 GitHub 私有仓库地址即可使用</source>
+        <translation>The Cloud Backup plugin is off: enable it on its plugin card and enter a WebDAV folder or private GitHub repository</translation>
+    </message>
+    <message>
+        <source>已配置 WebDAV / GitHub：在“云备份”插件卡片上可查看状态、立即备份或修改地址</source>
+        <translation>WebDAV / GitHub is configured: open the Cloud Backup card to view status, back up now or change the address</translation>
+    </message>
+    <message>
+        <source>已安装“云备份”插件：填上 WebDAV（坚果云、NAS 等）或 GitHub 私有仓库地址即可使用</source>
+        <translation>Cloud Backup is installed: enter a WebDAV folder or private GitHub repository on its card to start</translation>
+    </message>
+    <message>
+        <source>同步;多台电脑;公司电脑;家里;换电脑;云;WebDAV;GitHub;坚果云;云备份;sync;cloud</source>
+        <translation>sync;computers;office;home;new PC;cloud;WebDAV;GitHub;Nutstore;cloud backup</translation>
+    </message>
+    <message>
+        <source>几台电脑的收藏和设置保持一致，改一台，另一台几分钟内跟着变；可用同步盘文件夹，或通过上方“云备份”插件走 WebDAV / GitHub</source>
+        <translation>Keeps favorites and settings the same across your computers within minutes, using a synced folder or WebDAV / GitHub via the Cloud Backup plugin above</translation>
     </message>
     <message>
         <source>没有同步成功：%1</source>
@@ -12075,12 +12135,12 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Click to preview</translation>
     </message>
     <message>
-        <source>在搜索结果里按它预览选中的文件，再按一次关闭</source>
-        <translation>In the search results, press it to preview the selected file, and again to close</translation>
+        <source>在搜索结果和对话框搜索框里按它预览选中的文件，再按一次关闭</source>
+        <translation>In search results and the dialog search bar, press it to preview the selected file, and again to close</translation>
     </message>
     <message>
-        <source>鼠标中键点一行也行。可直接录制空格：刚输入完时空格照常输入，选过结果或打开预览后才开关预览；Shift+空格始终输入空格。Backspace 清除，Esc 取消。</source>
-        <translation>Middle-clicking a row does it too. You can record Space itself: right after typing, Space types a space as usual, and it toggles the preview only after you have selected a result or opened the preview; Shift+Space always types a space. Backspace clears, Esc cancels.</translation>
+        <source>鼠标中键点一行也行，对话框旁的搜索框同样生效（空框时也可直接按空格）。可直接录制空格：刚输入完时空格照常输入，空框、选过结果或打开预览后才开关预览；Shift+空格始终输入空格。Backspace 清除，Esc 取消。</source>
+        <translation>Middle-clicking a row does it too, and it also applies in the dialog search bar (where Space works directly when the box is empty). You can record Space itself: right after typing, Space types a space as usual, and it toggles the preview when the box is empty or after you have selected a result or opened the preview; Shift+Space always types a space. Backspace clears, Esc cancels.</translation>
     </message>
     <message>
         <source>回到上次的位置</source>
@@ -13610,8 +13670,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>At most once a day, it sends only a one-way hash of the computer ID (it cannot be reversed), the version and the Windows version.</translation>
     </message>
     <message>
-        <source>选同步盘里的文件夹（OneDrive、坚果云，或用 alist、RaiDrive 挂载的 WebDAV 盘），备份就跟着同步到云上。</source>
-        <translation>Pick a folder that syncs (OneDrive, Nutstore, or a WebDAV drive mounted with alist or RaiDrive) and the backups go to the cloud too.</translation>
+        <source>选同步盘里的文件夹（OneDrive、坚果云等），备份会跟着同步到云上；要直连 WebDAV 或 GitHub 私有仓库，请用下方的“云备份”插件。</source>
+        <translation>Pick a folder in a synced drive (OneDrive, Nutstore, etc.) so backups sync to the cloud; for direct WebDAV or a private GitHub repository, use the Cloud Backup plugin below.</translation>
     </message>
     <message>
         <source>双击;连按;呼出;剪切板;自定义;double tap;double ctrl;double alt;double shift;caps lock</source>
@@ -14716,6 +14776,65 @@ Double-click grip: expand/collapse search panel</translation>
         <source>音量</source>
         <translation>Volume</translation>
     </message>
+    <message>
+        <source>安装「媒体预览增强」插件</source>
+        <translation>Install Media preview plugin</translation>
+    </message>
+    <message>
+        <source>正在导出…</source>
+        <translation>Exporting…</translation>
+    </message>
+    <message>
+        <source>导出诊断</source>
+        <translation>Export diagnostics</translation>
+    </message>
+</context>
+<context>
+    <name>ws::VideoView</name>
+    <message>
+        <source>系统解码器不支持这个视频（%1）。在「设置 › 插件 › 插件库」安装「媒体预览增强」插件即可预览。</source>
+        <translation>Windows cannot decode this video (%1). Install the Media preview plugin from Settings › Plugins › Library to preview it.</translation>
+    </message>
+    <message>
+        <source>系统解码器不支持这个音频（%1）。在「设置 › 插件 › 插件库」安装「媒体预览增强」插件即可预览。</source>
+        <translation>Windows cannot decode this sound (%1). Install the Media preview plugin from Settings › Plugins › Library to preview it.</translation>
+    </message>
+    <message>
+        <source>系统播不了这个音频：这台电脑缺少对应解码器，或文件已损坏。可安装「媒体预览增强」插件重试。</source>
+        <translation>Windows cannot play this sound: a decoder is missing on this PC, or the file is damaged. Try installing the Media preview plugin.</translation>
+    </message>
+    <message>
+        <source>系统播不了这个视频：这台电脑缺少对应解码器（如 HEVC / 10-bit 4:2:2 / 相机原片），或文件已损坏。可安装「媒体预览增强」插件重试。</source>
+        <translation>Windows cannot play this video: a decoder is missing on this PC (such as HEVC, 10-bit 4:2:2, or camera footage), or the file is damaged. Try installing the Media preview plugin.</translation>
+    </message>
+    <message>
+        <source>媒体预览增强插件没能启动（%1），请重新安装该插件；若仍失败，请到「设置 › 常规 › 诊断日志」导出 WinShun-diagnostics.zip 发给开发者。</source>
+        <translation>The Media preview plugin failed to start (%1). Reinstall the plugin; if it still fails, export WinShun-diagnostics.zip from Settings › General › Diagnostic log for the developer.</translation>
+    </message>
+    <message>
+        <source>播放不了这个文件（%1，阶段 %2）：文件可能已损坏或编码不受支持。异常问题请导出诊断日志发给开发者。</source>
+        <translation>Cannot play this file (%1, stage %2): it may be damaged or use an unsupported codec. Export diagnostic logs for the developer if unexpected.</translation>
+    </message>
+    <message>
+        <source>播放不了这个音频（阶段 %1）：文件可能已损坏。异常问题请导出诊断日志发给开发者。</source>
+        <translation>Cannot play this sound (stage %1): the file may be damaged. Export diagnostic logs for the developer if unexpected.</translation>
+    </message>
+    <message>
+        <source>播放不了这个视频（阶段 %1）：文件可能已损坏。异常问题请导出诊断日志发给开发者。</source>
+        <translation>Cannot play this video (stage %1): the file may be damaged. Export diagnostic logs for the developer if unexpected.</translation>
+    </message>
+    <message>
+        <source>系统解码器不支持这个文件（%1），或者文件已损坏。</source>
+        <translation>Windows cannot decode this file (%1), or the file is damaged.</translation>
+    </message>
+    <message>
+        <source>播放不了这个音频：这台电脑没有它的解码器，或者文件已损坏</source>
+        <translation>Cannot play this sound: this PC has no decoder for it, or the file is damaged</translation>
+    </message>
+    <message>
+        <source>播放不了这个视频：这台电脑没有它的解码器，或者文件已损坏</source>
+        <translation>Cannot play this video: this PC has no decoder for it, or the file is damaged</translation>
+    </message>
 </context>
 <context>
     <name>WebShortcutForm</name>
@@ -15486,6 +15605,14 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>更新前它以管理员身份运行，现在是普通权限。点这里以管理员身份重新启动，Windows 会请你确认一次。</source>
         <translation>It ran as administrator before the update and now runs with normal rights. Click here to restart it as administrator; Windows will ask you to confirm once.</translation>
+    </message>
+    <message>
+        <source>开机自启没有开启</source>
+        <translation>Start with Windows could not be turned on</translation>
+    </message>
+    <message>
+        <source>Windows 或安全软件拦下了启动项设置。请检查安全软件的启动项防护；如仍无法开启，可在 设置 › 常规 › 诊断日志 导出 WinShun-diagnostics.zip 发给开发者。</source>
+        <translation>Windows or security software blocked the startup entry. Check your security software&apos;s startup protection; if it still will not turn on, export WinShun-diagnostics.zip from Settings › General › Diagnostics log and send it to the developer.</translation>
     </message>
     <message>
         <source>开机自启没有关闭</source>
@@ -17632,6 +17759,18 @@ Content index: %5</translation>
     <message>
         <source>在列表中展开</source>
         <translation>Expand in the list</translation>
+    </message>
+    <message>
+        <source>预览</source>
+        <translation>Preview</translation>
+    </message>
+    <message>
+        <source>这一行没有可预览的文件</source>
+        <translation>Nothing to preview on this row</translation>
+    </message>
+    <message>
+        <source>没有选中的结果</source>
+        <translation>No result selected</translation>
     </message>
     <message>
         <source>复制路径</source>

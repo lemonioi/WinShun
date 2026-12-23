@@ -2076,6 +2076,10 @@
         <translation>Загрузка изображения…</translation>
     </message>
     <message>
+        <source>滚轮缩放 · Alt+滚轮 滚动 · 双击原尺寸 · Esc 关闭</source>
+        <translation>Колесо: масштаб · Alt+колесо: прокрутка · Двойной клик: ориг. размер · Esc: закрыть</translation>
+    </message>
+    <message>
         <source>滚轮 / Ctrl+± 缩放 · 双击原尺寸 · Esc 关闭</source>
         <translation>Колесо / Ctrl+±: масштаб · Двойной клик: ориг. размер · Esc: закрыть</translation>
     </message>
@@ -5799,6 +5803,18 @@
         <translation>В комплекте</translation>
     </message>
     <message>
+        <source>来源：随 Win顺 提供（关闭即可停用，暂不支持单独卸载）</source>
+        <translation>Источник: входит в состав WinShun (отключите, чтобы не использовать; отдельное удаление пока не поддерживается)</translation>
+    </message>
+    <message>
+        <source>随 Win顺 一起提供，关闭即可停用，暂不支持单独卸载</source>
+        <translation>Входит в состав WinShun; отключите, чтобы не использовать — отдельное удаление пока не поддерживается</translation>
+    </message>
+    <message>
+        <source>随包提供，暂不支持单独卸载</source>
+        <translation>В комплекте — отдельное удаление недоступно</translation>
+    </message>
+    <message>
         <source>以管理员身份重新启动</source>
         <translation>Перезапустить от имени администратора</translation>
     </message>
@@ -6463,6 +6479,14 @@
         <translation>Встроенный</translation>
     </message>
     <message>
+        <source>来源：随 Win顺 提供（关闭即可停用，暂不支持单独卸载）</source>
+        <translation>Источник: входит в состав WinShun (отключите, чтобы не использовать; отдельное удаление пока не поддерживается)</translation>
+    </message>
+    <message>
+        <source>随 Win顺 一起提供，关闭即可停用，暂不支持单独卸载</source>
+        <translation>Входит в состав WinShun; отключите, чтобы не использовать — отдельное удаление пока не поддерживается</translation>
+    </message>
+    <message>
         <source>以管理员身份重新启动</source>
         <translation>Перезапустить от имени администратора</translation>
     </message>
@@ -6643,6 +6667,10 @@
     <message>
         <source>把插件文件夹或 .zip / .wsplugin 拖到这一页也能安装。</source>
         <translation>Перетащите папку с плагинами или .zip / .wsplugin на эту страницу для установки.</translation>
+    </message>
+    <message>
+        <source>标有“随包”的插件随 Win顺 一起提供，关闭后停止对应功能，暂不支持单独卸载。</source>
+        <translation>Плагины с пометкой «Встроенный» входят в состав WinShun; при отключении они перестают работать, отдельное удаление пока не поддерживается.</translation>
     </message>
     <message>
         <source>插件;扩展;关键字;命令;安装;位置;路径;文件夹;plugin;extension;folder;path</source>
@@ -9437,16 +9465,20 @@
         <translation>Ctrl+G переходит в папку файловый менеджер</translation>
     </message>
     <message>
-        <source>跳转;转到;对话框;另存为;打开文件;资源管理器;Total Commander;Directory Opus;jump</source>
-        <translation>переход;перейти;диалоговое окно;сохранить как;открыть файл;проводник;Total Commander;Directory Opus;jump</translation>
+        <source>跳转;转到;对话框;另存为;打开文件;资源管理器;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles;jump</source>
+        <translation>переход;перейти;диалоговое окно;сохранить как;открыть файл;проводник;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles;jump</translation>
+    </message>
+    <message>
+        <source>支持资源管理器、Total Commander、Directory Opus、XYplorer、Pulse、OneCommander、Arke（0.11 及以上）、Tessoa（0.22 及以上）和 Rustyfiles；开着多个窗口或标签时，连续按 Ctrl+G 依次切换</source>
+        <translation>Работает с Проводником, Total Commander, Directory Opus, XYplorer, Pulse, OneCommander, Arke (0.11+), Tessoa (0.22+) и Rustyfiles; повторное нажатие Ctrl+G переключает между открытыми окнами и вкладками</translation>
     </message>
     <message>
         <source>对话框自动转到文件管理器的文件夹</source>
         <translation>Диалоговые окна автоматически переходят в папку файловый менеджер</translation>
     </message>
     <message>
-        <source>自动跳转;跟随;对话框;另存为;资源管理器</source>
-        <translation>авто-переход;следование;диалоговое окно;сохранить как;проводник</translation>
+        <source>自动跳转;跟随;对话框;另存为;资源管理器;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles</source>
+        <translation>авто-переход;следование;диалоговое окно;сохранить как;проводник;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles</translation>
     </message>
     <message>
         <source>什么时候转</source>
@@ -9940,6 +9972,10 @@
     <message>
         <source>直角时窗口、菜单、按钮和输入框都不带圆角，和 Windows 10 一样</source>
         <translation>Квадратные углы окон, меню, кнопок и полей ввода, как в Windows 10</translation>
+    </message>
+    <message>
+        <source>只影响按钮、输入框和卡片；Windows 10 上窗口和菜单外框固定为直角</source>
+        <translation>Действует на кнопки, поля ввода и карточки; рамки окон и меню в Windows 10 всегда с прямыми углами</translation>
     </message>
     <message>
         <source>圆角;直角;方角;尖角;Win10;Windows 10;win10风格;经典;corner;rounded;square</source>
@@ -10846,12 +10882,36 @@
         <translation>Синхронизирует избранное, настройки (горячие клавиши и внешний вид) и опции плагинов. Не синхронизируется: диски и папки, которые индексируются, прокси-сервер, размер интерфейса, история буфера обмена, установленные плагины и их состояние, а также собственные настройки плагина скриншота. Перед тем как изменения с другой компьютера будут объединены, настройки этой компьютера сохраняются в резервную копию в папке данных.</translation>
     </message>
     <message>
-        <source>同步;多台电脑;公司电脑;家里;换电脑;云;sync</source>
-        <translation>sync;компьютеры;офис;дом;новый ПК;облако</translation>
+        <source>云备份（WebDAV / GitHub）</source>
+        <translation>Облачная копия (WebDAV / GitHub)</translation>
     </message>
     <message>
-        <source>几台电脑的收藏和设置保持一致，改一台，另一台几分钟内跟着变</source>
-        <translation>Держит избранное и настройки одинаковыми на ваших компьютерах: измените один, и остальные обновятся в течение нескольких минут</translation>
+        <source>云备份;WebDAV;坚果云;Nextcloud;NAS;alist;GitHub;云端;备份;同步;cloud;backup;sync</source>
+        <translation>облачная копия;WebDAV;Nutstore;Nextcloud;NAS;alist;GitHub;облако;резервная копия;синхронизация;cloud;backup;sync</translation>
+    </message>
+    <message>
+        <source>安装官方“云备份”插件，可将设置和收藏自动备份并同步到 WebDAV（坚果云、NAS 等）或 GitHub 私有仓库</source>
+        <translation>Установите официальный плагин «Облачная копия», чтобы автоматически сохранять и синхронизировать настройки и избранное через WebDAV или приватный репозиторий GitHub</translation>
+    </message>
+    <message>
+        <source>“云备份”插件未开启：在插件卡片上打开并填好 WebDAV 或 GitHub 私有仓库地址即可使用</source>
+        <translation>Плагин «Облачная копия» выключен: включите его на карточке плагина и укажите адрес WebDAV или приватного репозитория GitHub</translation>
+    </message>
+    <message>
+        <source>已配置 WebDAV / GitHub：在“云备份”插件卡片上可查看状态、立即备份或修改地址</source>
+        <translation>WebDAV / GitHub настроен: откройте карточку плагина «Облачная копия», чтобы проверить статус, сделать копию или изменить адрес</translation>
+    </message>
+    <message>
+        <source>已安装“云备份”插件：填上 WebDAV（坚果云、NAS 等）或 GitHub 私有仓库地址即可使用</source>
+        <translation>Плагин «Облачная копия» установлен: укажите адрес WebDAV или приватного репозитория GitHub на его карточке</translation>
+    </message>
+    <message>
+        <source>同步;多台电脑;公司电脑;家里;换电脑;云;WebDAV;GitHub;坚果云;云备份;sync;cloud</source>
+        <translation>sync;компьютеры;офис;дом;новый ПК;облако;WebDAV;GitHub;облачная копия</translation>
+    </message>
+    <message>
+        <source>几台电脑的收藏和设置保持一致，改一台，另一台几分钟内跟着变；可用同步盘文件夹，或通过上方“云备份”插件走 WebDAV / GitHub</source>
+        <translation>Синхронизирует избранное и настройки между компьютерами за несколько минут через синхронизируемую папку или WebDAV / GitHub с помощью плагина «Облачная копия» выше</translation>
     </message>
     <message>
         <source>没有同步成功：%1</source>
@@ -12102,12 +12162,12 @@
         <translation>Клик — просмотр</translation>
     </message>
     <message>
-        <source>在搜索结果里按它预览选中的文件，再按一次关闭</source>
-        <translation>В результатах поиска нажмите его, чтобы предпросмотреть выбранный файл, и еще раз, чтобы закрыть</translation>
+        <source>在搜索结果和对话框搜索框里按它预览选中的文件，再按一次关闭</source>
+        <translation>В результатах поиска и строке поиска диалога нажмите его, чтобы предпросмотреть выбранный файл, и еще раз, чтобы закрыть</translation>
     </message>
     <message>
-        <source>鼠标中键点一行也行。可直接录制空格：刚输入完时空格照常输入，选过结果或打开预览后才开关预览；Shift+空格始终输入空格。Backspace 清除，Esc 取消。</source>
-        <translation>Средний клик по строке тоже работает. Вы можете записать саму клавишу Space: сразу после ввода пробел вводится как обычно, и он переключает предпросмотр только после того, как вы выделили результат или открыли предпросмотр; Shift+Space всегда вводит пробел. Backspace очищает, Esc отменяет.</translation>
+        <source>鼠标中键点一行也行，对话框旁的搜索框同样生效（空框时也可直接按空格）。可直接录制空格：刚输入完时空格照常输入，空框、选过结果或打开预览后才开关预览；Shift+空格始终输入空格。Backspace 清除，Esc 取消。</source>
+        <translation>Средний клик по строке тоже работает, и это также действует в строке поиска диалога (где при пустом поле пробел открывает предпросмотр сразу). Вы можете записать саму клавишу Space: сразу после ввода пробел вводится как обычно, а предпросмотр переключается при пустом поле либо после выбора результата или открытия предпросмотра; Shift+Space всегда вводит пробел. Backspace очищает, Esc отменяет.</translation>
     </message>
     <message>
         <source>回到上次的位置</source>
@@ -13638,8 +13698,8 @@
         <translation>Не более одного раза в день отправляется односторонний хеш идентификатора компьютера (невозможно восстановить), версия и версия Windows.</translation>
     </message>
     <message>
-        <source>选同步盘里的文件夹（OneDrive、坚果云，或用 alist、RaiDrive 挂载的 WebDAV 盘），备份就跟着同步到云上。</source>
-        <translation>Выберите папку для синхронизации (OneDrive, Nutstore или диск WebDAV, смонтированный с помощью alist или RaiDrive); резервные копии также будут синхронизироваться в облако.</translation>
+        <source>选同步盘里的文件夹（OneDrive、坚果云等），备份会跟着同步到云上；要直连 WebDAV 或 GitHub 私有仓库，请用下方的“云备份”插件。</source>
+        <translation>Выберите папку на синхронизируемом диске (OneDrive и т. п.), чтобы копии уходили в облако; для прямого подключения к WebDAV или GitHub используйте плагин «Облачная копия» ниже.</translation>
     </message>
     <message>
         <source>双击;连按;呼出;剪切板;自定义;double tap;double ctrl;double alt;double shift;caps lock</source>
@@ -14744,6 +14804,65 @@
         <source>音量</source>
         <translation>Громкость</translation>
     </message>
+    <message>
+        <source>安装「媒体预览增强」插件</source>
+        <translation>Установить плагин «Улучшенный предпросмотр медиа»</translation>
+    </message>
+    <message>
+        <source>正在导出…</source>
+        <translation>Экспорт…</translation>
+    </message>
+    <message>
+        <source>导出诊断</source>
+        <translation>Экспорт диагностики</translation>
+    </message>
+</context>
+<context>
+    <name>ws::VideoView</name>
+    <message>
+        <source>系统解码器不支持这个视频（%1）。在「设置 › 插件 › 插件库」安装「媒体预览增强」插件即可预览。</source>
+        <translation>Windows не может декодировать это видео (%1). Установите плагин «Улучшенный предпросмотр медиа» в разделе Настройки › Плагины › Библиотека.</translation>
+    </message>
+    <message>
+        <source>系统解码器不支持这个音频（%1）。在「设置 › 插件 › 插件库」安装「媒体预览增强」插件即可预览。</source>
+        <translation>Windows не может декодировать этот звук (%1). Установите плагин «Улучшенный предпросмотр медиа» в разделе Настройки › Плагины › Библиотека.</translation>
+    </message>
+    <message>
+        <source>系统播不了这个音频：这台电脑缺少对应解码器，或文件已损坏。可安装「媒体预览增强」插件重试。</source>
+        <translation>Windows не удалось воспроизвести этот звук: на ПК нет нужного декодера или файл поврежден. Попробуйте установить плагин «Улучшенный предпросмотр медиа».</translation>
+    </message>
+    <message>
+        <source>系统播不了这个视频：这台电脑缺少对应解码器（如 HEVC / 10-bit 4:2:2 / 相机原片），或文件已损坏。可安装「媒体预览增强」插件重试。</source>
+        <translation>Windows не удалось воспроизвести это видео: нет нужного декодера (например, HEVC, 10-bit 4:2:2 или видео с камеры) либо файл поврежден. Попробуйте установить плагин «Улучшенный предпросмотр медиа».</translation>
+    </message>
+    <message>
+        <source>媒体预览增强插件没能启动（%1），请重新安装该插件；若仍失败，请到「设置 › 常规 › 诊断日志」导出 WinShun-diagnostics.zip 发给开发者。</source>
+        <translation>Не удалось запустить плагин предпросмотра медиа (%1). Переустановите плагин; если ошибка сохраняется, экспортируйте WinShun-diagnostics.zip из Настройки › Общие › Журнал диагностики.</translation>
+    </message>
+    <message>
+        <source>播放不了这个文件（%1，阶段 %2）：文件可能已损坏或编码不受支持。异常问题请导出诊断日志发给开发者。</source>
+        <translation>Не удалось воспроизвести файл (%1, этап %2): возможно, он поврежден или кодек не поддерживается. При неожиданной ошибке экспортируйте журнал диагностики.</translation>
+    </message>
+    <message>
+        <source>播放不了这个音频（阶段 %1）：文件可能已损坏。异常问题请导出诊断日志发给开发者。</source>
+        <translation>Не удалось воспроизвести этот звук (этап %1): возможно, файл поврежден. При неожиданной ошибке экспортируйте журнал диагностики.</translation>
+    </message>
+    <message>
+        <source>播放不了这个视频（阶段 %1）：文件可能已损坏。异常问题请导出诊断日志发给开发者。</source>
+        <translation>Не удалось воспроизвести это видео (этап %1): возможно, файл поврежден. При неожиданной ошибке экспортируйте журнал диагностики.</translation>
+    </message>
+    <message>
+        <source>系统解码器不支持这个文件（%1），或者文件已损坏。</source>
+        <translation>Windows не может декодировать этот файл (%1), или файл поврежден.</translation>
+    </message>
+    <message>
+        <source>播放不了这个音频：这台电脑没有它的解码器，或者文件已损坏</source>
+        <translation>Не удалось воспроизвести этот звук: на этом ПК нет декодера для него, или файл поврежден</translation>
+    </message>
+    <message>
+        <source>播放不了这个视频：这台电脑没有它的解码器，或者文件已损坏</source>
+        <translation>Не удалось воспроизвести это видео: на этом ПК нет декодера для него, или файл поврежден</translation>
+    </message>
 </context>
 <context>
     <name>WebShortcutForm</name>
@@ -15525,6 +15644,14 @@
     <message>
         <source>更新前它以管理员身份运行，现在是普通权限。点这里以管理员身份重新启动，Windows 会请你确认一次。</source>
         <translation>До обновления оно запускалось от имени администратора, теперь — обычное. Нажмите здесь, чтобы перезапустить от имени администратора; Windows попросит подтвердить один раз.</translation>
+    </message>
+    <message>
+        <source>开机自启没有开启</source>
+        <translation>Не удалось включить автозапуск</translation>
+    </message>
+    <message>
+        <source>Windows 或安全软件拦下了启动项设置。请检查安全软件的启动项防护；如仍无法开启，可在 设置 › 常规 › 诊断日志 导出 WinShun-diagnostics.zip 发给开发者。</source>
+        <translation>Windows или защитная программа заблокировали запись автозапуска. Проверьте защиту автозагрузки; если включить всё равно не удаётся, экспортируйте WinShun-diagnostics.zip в Настройки › Общие › Журнал диагностики и отправьте разработчику.</translation>
     </message>
     <message>
         <source>开机自启没有关闭</source>
@@ -17700,6 +17827,18 @@
     <message>
         <source>在列表中展开</source>
         <translation>Раскрыть в списке</translation>
+    </message>
+    <message>
+        <source>预览</source>
+        <translation>Предпросмотр</translation>
+    </message>
+    <message>
+        <source>这一行没有可预览的文件</source>
+        <translation>На этой строке нет файлов для предпросмотра</translation>
+    </message>
+    <message>
+        <source>没有选中的结果</source>
+        <translation>Ничего не выбрано</translation>
     </message>
     <message>
         <source>复制路径</source>

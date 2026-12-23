@@ -114,6 +114,10 @@ struct ToolbarPlace {
     Where where = Below;
 };
 ToolbarPlace placeToolbar(const QRect& selection, QSize bar, const QRect& screen, int gap);
+// The part of `screen` left free by a taskbar `bar` docked along one of its
+// edges (both in the screen's own coordinates). Fallback when a taskbar window
+// stays above the capture overlay (GitHub #834); returns `screen` otherwise.
+QRect subtractTaskbar(const QRect& screen, const QRect& bar);
 // The long screenshot's panel: as the toolbar, but inside the selection's
 // top when neither below nor above fits (a selection that fills the
 // screen). There it covers the window's own bars and what is captured
@@ -174,6 +178,16 @@ QSize zoomedSize(QSize image, double zoom);
 // A picture larger than the screen keeps its own pixels and is shown smaller:
 // scaling its pixels down instead loses the detail a zoom would show.
 double fitZoom(QSize image, QSize room);
+// 90% of `room`, at least 1x1: the viewport cap of a fitted pin.
+QSize pinRoomSize(QSize room);
+// Whether fitting all of `image` into `room` would shrink it below half size
+// while its shorter side fits at least twice as large (a vertical or
+// horizontal long screenshot). Such a picture opens readable at its shorter
+// side's fit inside a scrollable viewport instead of a thin unreadable strip.
+bool isLongPicture(QSize image, QSize room);
+// The starting zoom of a fitted pin: short-side fit for a long picture,
+// whole-image fitZoom for everything else.
+double pinInitialZoom(QSize image, QSize room);
 // Where a picture of `image` pixels with its top left at `origin` goes when
 // it is shown at `zoom` instead of 100%: its pixel at `anchor` stays there
 // (zoomAbout), then it moves in from any edge of `work` it hangs over.

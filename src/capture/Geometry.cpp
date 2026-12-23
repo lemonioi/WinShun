@@ -457,6 +457,26 @@ ToolbarPlace placeToolbar(const QRect& selection, QSize bar, const QRect& screen
     return place;
 }
 
+QRect subtractTaskbar(const QRect& screen, const QRect& bar)
+{
+    const QRect hit = screen.intersected(bar);
+    if (screen.isEmpty() || hit.isEmpty() || hit == screen)
+        return screen;
+    QRect free = screen;
+    if (hit.width() >= hit.height()) {
+        if (hit.bottom() == screen.bottom() && hit.top() > screen.top())
+            free = QRect(screen.left(), screen.top(), screen.width(), hit.top() - screen.top());
+        else if (hit.top() == screen.top() && hit.bottom() < screen.bottom())
+            free = QRect(screen.left(), hit.bottom() + 1, screen.width(), screen.bottom() - hit.bottom());
+    } else {
+        if (hit.left() == screen.left() && hit.right() < screen.right())
+            free = QRect(hit.right() + 1, screen.top(), screen.right() - hit.right(), screen.height());
+        else if (hit.right() == screen.right() && hit.left() > screen.left())
+            free = QRect(screen.left(), screen.top(), hit.left() - screen.left(), screen.height());
+    }
+    return free.width() >= 100 && free.height() >= 100 ? free : screen;
+}
+
 QPoint placeLongCapturePanel(const QRect& selection, QSize panel, const QRect& screen, int gap)
 {
     ToolbarPlace place = placeToolbar(selection, panel, screen, gap);
@@ -627,6 +647,37 @@ double fitZoom(QSize image, QSize room)
     const double roomWidth = room.width() * 0.9;
     const double roomHeight = room.height() * 0.9;
     return std::clamp((std::min)({1.0, roomWidth / image.width(), roomHeight / image.height()}), 0.01, 1.0);
+}
+
+QSize pinRoomSize(QSize room)
+{
+    if (room.isEmpty())
+        return {};
+    return QSize(std::max(1, static_cast<int>(std::lround(room.width() * 0.9))),
+        std::max(1, static_cast<int>(std::lround(room.height() * 0.9))));
+}
+
+bool isLongPicture(QSize image, QSize room)
+{
+    if (image.isEmpty() || room.isEmpty())
+        return false;
+    const double across = (std::min)(1.0, room.width() * 0.9 / image.width());
+    const double down = (std::min)(1.0, room.height() * 0.9 / image.height());
+    const double whole = (std::min)(across, down);
+    const double shortSide = (std::max)(across, down);
+    return whole < 0.5 && shortSide >= whole * 2.0;
+}
+
+double pinInitialZoom(QSize image, QSize room)
+{
+    if (image.isEmpty() || room.isEmpty())
+        return 1.0;
+    if (isLongPicture(image, room)) {
+        const double across = (std::min)(1.0, room.width() * 0.9 / image.width());
+        const double down = (std::min)(1.0, room.height() * 0.9 / image.height());
+        return std::clamp((std::max)(across, down), 0.01, 1.0);
+    }
+    return fitZoom(image, room);
 }
 
 QPoint zoomAbout(QPoint origin, QPoint cursor, double oldZoom, double newZoom)
