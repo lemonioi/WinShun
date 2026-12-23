@@ -3826,21 +3826,14 @@ Window {
                         }
                     }
                 }
-
-                SettingRow {
-                    id: wallpaperRow; objectName: "wallpaperRow"; title: qsTr("壁纸")
+                SettingRow { id: wallpaperRow; objectName: "wallpaperRow"; title: qsTr("壁纸")
                     keywords: qsTr("壁纸;背景图片;背景图;图片背景;wallpaper;background image").split(";")
                     description: window.editor.wallpaperPath.length > 0 ? qsTr("双击 Ctrl 打开搜索框时，界面背景显示这张图片：%1").arg(window.editor.wallpaperPath) : qsTr("双击 Ctrl 打开搜索框时，在界面背景显示一张你选的图片")
                     FlatButton { dpr: window.dpr; objectName: "wallpaperPickButton"; text: window.editor.wallpaperPath.length > 0 ? qsTr("更换图片…") : qsTr("选择图片…"); onClicked: window.editor.pickWallpaper() }
-                    FlatButton { dpr: window.dpr; objectName: "wallpaperClearButton"; text: qsTr("清除"); visible: window.editor.wallpaperPath.length > 0; onClicked: window.editor.wallpaperPath = "" }
-                }
-                SettingRow {
-                    id: wallpaperOpacityRow; objectName: "wallpaperOpacityRow"; sub: true; shown: window.editor.wallpaperPath.length > 0
+                    FlatButton { dpr: window.dpr; objectName: "wallpaperClearButton"; text: qsTr("清除"); visible: window.editor.wallpaperPath.length > 0; onClicked: window.editor.wallpaperPath = "" } }
+                SettingRow { id: wallpaperOpacityRow; objectName: "wallpaperOpacityRow"; sub: true; shown: window.editor.wallpaperPath.length > 0
                     title: qsTr("壁纸不透明度"); description: qsTr("越高壁纸越清楚，越低越容易看清搜索结果")
-                    keywords: qsTr("壁纸;不透明度;透明度;wallpaper;opacity").split(";")
-                    SettingSlider { objectName: "wallpaperOpacityControl"; label: wallpaperOpacityRow.title; value: window.editor.wallpaperOpacity; onPreviewed: (value) => window.editor.previewWallpaperOpacity(value); onCommitted: (value) => window.editor.wallpaperOpacity = value }
-                }
-
+                    keywords: qsTr("壁纸;不透明度;透明度;wallpaper;opacity").split(";"); SettingSlider { objectName: "wallpaperOpacityControl"; label: wallpaperOpacityRow.title; value: window.editor.wallpaperOpacity; onPreviewed: (value) => window.editor.previewWallpaperOpacity(value); onCommitted: (value) => window.editor.wallpaperOpacity = value } }
                 SettingRow {
                     id: seasonalThemeRow
                     objectName: "seasonalThemeRow"
