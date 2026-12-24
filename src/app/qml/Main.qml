@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Effects
+import QtQuick.Shapes
 import WinShun
 
 // The launcher window: search bar, up to eight results, status footer.
@@ -581,7 +582,7 @@ Window {
         objectName: "launcherWallpaper"
         anchors.fill: parent
         z: -999
-        visible: SystemTheme.wallpaperUrl.toString().length > 0
+        visible: !window.selfRounded && SystemTheme.wallpaperUrl.toString().length > 0
         source: SystemTheme.wallpaperUrl
         opacity: SystemTheme.wallpaperOpacity / 100
         fillMode: Image.PreserveAspectCrop
@@ -590,13 +591,10 @@ Window {
         smooth: true
         mipmap: true
         sourceSize: Qt.size(1920, 1080)
-        // Rounded like the window: square picture corners outside the
-        // border arc are the first thing seen on Windows 10.
-        layer.enabled: Theme.windowRadius > 0
-        layer.effect: MultiEffect {
-            maskEnabled: true
-            maskSource: wallpaperMask
-        }
+        // On Windows 10 rounded corners this image is not drawn directly:
+        // the Shape below fills a rounded rectangle with it, so the
+        // picture corners are cut by the path itself. Masking the image
+        // (MultiEffect) never took effect on the user's machine.
 
         // Re-read on every appearance change, not only through the bindings
         // above: the opacity slider previews from the settings window (its
@@ -605,29 +603,31 @@ Window {
         Connections {
             target: SystemTheme
             function onChanged() {
-                wallpaper.visible = SystemTheme.wallpaperUrl.toString().length > 0
+                wallpaper.visible = !window.selfRounded && SystemTheme.wallpaperUrl.toString().length > 0
                 wallpaper.source = SystemTheme.wallpaperUrl
                 wallpaper.opacity = SystemTheme.wallpaperOpacity / 100
+                wallpaperShape.visible = window.selfRounded && SystemTheme.wallpaperUrl.toString().length > 0
+                wallpaperShape.opacity = SystemTheme.wallpaperOpacity / 100
             }
         }
     }
 
-    // The mask source must actually render for MultiEffect to read it, so
-    // it is visible and behind the background rectangle (z -1000), which
-    // covers it; a hidden mask left the wallpaper square (0.99.1035). Only
-    // its alpha masks, so it is painted the background colour, not white:
-    // square corners (or Windows 11) have no background rectangle over it,
-    // and a white mask showed through a translucent wallpaper there, and
-    // filled the window white with no wallpaper at all. With no wallpaper
-    // there is nothing to mask, so it stays hidden then.
-    Rectangle {
-        id: wallpaperMask
+    Shape {
+        id: wallpaperShape
         anchors.fill: parent
-        z: -1001
-        radius: Theme.windowRadius
-        color: Theme.background
-        visible: SystemTheme.wallpaperUrl.toString().length > 0
-        layer.enabled: true
+        z: -999
+        visible: window.selfRounded && SystemTheme.wallpaperUrl.toString().length > 0
+        opacity: SystemTheme.wallpaperOpacity / 100
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            strokeWidth: -1
+            fillItem: wallpaper
+            PathRectangle {
+                x: 0; y: 0
+                width: wallpaperShape.width; height: wallpaperShape.height
+                radius: Theme.windowRadius
+            }
+        }
     }
 
     Binding {
