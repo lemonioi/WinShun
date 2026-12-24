@@ -580,21 +580,25 @@ Window {
         id: wallpaper
         objectName: "launcherWallpaper"
         anchors.fill: parent
-        // Windows 10 rounded corners: inset by the radius so the square
-        // picture never reaches the corner arcs; the rounded background
-        // rectangle behind it shows as a thin frame instead. Masking and
-        // shape-filling the picture both failed on the user's machine.
-        anchors.margins: window.selfRounded ? Theme.windowRadius : 0
         z: -999
         visible: SystemTheme.wallpaperUrl.toString().length > 0
-        source: SystemTheme.wallpaperUrl
+        // Windows 10 rounded corners: the picture comes from the wallpaper
+        // provider with its corners rounded in the pixels (per-pixel
+        // alpha); masks and shape fills never cut it there.
+        source: window.selfRounded && SystemTheme.wallpaperUrl.toString().length > 0
+            ? "image://wallpaper/" + Math.round(Theme.windowRadius * Screen.devicePixelRatio)
+              + "/" + Qt.md5(SystemTheme.wallpaperUrl.toString())
+            : SystemTheme.wallpaperUrl
         opacity: SystemTheme.wallpaperOpacity / 100
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         cache: true
         smooth: true
         mipmap: true
-        sourceSize: Qt.size(1920, 1080)
+        sourceSize: window.selfRounded
+            ? Qt.size(Math.round(width * Screen.devicePixelRatio),
+                      Math.round(height * Screen.devicePixelRatio))
+            : Qt.size(1920, 1080)
 
         // Re-read on every appearance change, not only through the bindings
         // above: the opacity slider previews from the settings window (its
@@ -604,7 +608,10 @@ Window {
             target: SystemTheme
             function onChanged() {
                 wallpaper.visible = SystemTheme.wallpaperUrl.toString().length > 0
-                wallpaper.source = SystemTheme.wallpaperUrl
+                wallpaper.source = window.selfRounded && SystemTheme.wallpaperUrl.toString().length > 0
+                    ? "image://wallpaper/" + Math.round(Theme.windowRadius * Screen.devicePixelRatio)
+                      + "/" + Qt.md5(SystemTheme.wallpaperUrl.toString())
+                    : SystemTheme.wallpaperUrl
                 wallpaper.opacity = SystemTheme.wallpaperOpacity / 100
             }
         }

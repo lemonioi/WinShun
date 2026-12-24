@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
+#include <QQuickImageProvider>
 #include <QRawFont>
 #include <QUrl>
 #include <QVariant>
@@ -163,6 +164,7 @@ public:
     static void setSeasonalFullTheme(bool on);
     static void refreshSeasonalDate(); // re-evaluates date when seasonalMode is "auto"
     static QUrl wallpaperUrl() { return s_wallpaperUrl; }
+    static QString wallpaperPath() { return s_wallpaperPath; }
     static int wallpaperOpacity() { return s_wallpaperOpacity; }
     static void setWallpaper(const QString& path, int opacity); // empty path: no wallpaper
     static bool hoverTips() { return s_hoverTips; }
@@ -216,6 +218,7 @@ private:
     static inline QString s_seasonalCalendarHoliday;
     static inline bool s_seasonalFullTheme = false;
     static inline QUrl s_wallpaperUrl;
+    static inline QString s_wallpaperPath;
     static inline int s_wallpaperOpacity = 40;
     static inline bool s_hoverTips = true;
     static inline bool s_hoverTipsInterface = true;
@@ -226,6 +229,18 @@ private:
     QString m_iconFont;
     mutable QRawFont m_iconRaw; // made the first time hasGlyph asks
     mutable QHash<QString, bool> m_glyphs; // hasGlyph's answers
+};
+
+// The wallpaper with its corners rounded in the pixels themselves, for
+// Windows 10 self-drawn corners: QML masks and shape fills never cut the
+// picture there, but per-pixel alpha always does (the layered-window way).
+// The id is "<radius in device px>/<path hash>": the hash busts the image
+// cache when the picture changes, the radius rides along with the size
+// QML asks for (the window's device size), so the arc is exact.
+class WallpaperProvider : public QQuickImageProvider {
+public:
+    WallpaperProvider() : QQuickImageProvider(QQuickImageProvider::Image) {}
+    QImage requestImage(const QString& id, QSize* size, const QSize& requestedSize) override;
 };
 
 } // namespace ws

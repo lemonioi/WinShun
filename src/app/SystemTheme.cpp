@@ -9,6 +9,7 @@
 #include <QFont>
 #include <QFontMetricsF>
 #include <QGuiApplication>
+#include <QImage>
 #include <QOperatingSystemVersion>
 #include <QPalette>
 #include <QPointer>
@@ -226,6 +227,7 @@ void SystemTheme::setWallpaper(const QString& path, int opacity)
     if (s_wallpaperUrl == url && s_wallpaperOpacity == opacity)
         return;
     s_wallpaperUrl = url;
+    s_wallpaperPath = trimmed;
     s_wallpaperOpacity = opacity;
     tellChanged(); // every engine's SystemTheme, as the other setters: the
     // settings window previews into this while the launcher is hidden, and
@@ -468,6 +470,51 @@ bool AppearanceHub::nativeEventFilter(const QByteArray& eventType, void* message
         || (msg->lParam && ::lstrcmpiW(reinterpret_cast<LPCWSTR>(msg->lParam), L"ImmersiveColorSet") == 0))
         emit changed();
     return false;
+}
+
+QImage WallpaperProvider::requestImage(const QString& id, QSize* size, const QSize& requestedSize)
+{
+    const QString path = SystemTheme::wallpaperPath();
+    QImage source(path);
+    if (source.isNull() || requestedSize.isEmpty())
+        return {};
+    // Cover-crop to the asked size, as Image.PreserveAspectCrop did.
+    const QSize scaled = source.size().scaled(requestedSize, Qt::KeepAspectRatioByExpanding);
+    QImage image = source.scaled(scaled, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                       .copy((scaled.width() - requestedSize.width()) / 2,
+                             (scaled.height() - requestedSize.height()) / 2,
+                             requestedSize.width(), requestedSize.height())
+                       .convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    // Rounded-corner alpha by signed distance, anti-aliased over one pixel.
+    const float radius = std::clamp(id.section(QLatin1Char('/'), 0, 0).toFloat(), 0.0f,
+                                    std::min(image.width(), image.height()) / 2.0f);
+    if (radius > 0) {
+        const float halfW = image.width() / 2.0f;
+        const float halfH = image.height() / 2.0f;
+        for (int y = 0; y < image.height(); ++y) {
+            auto* row = reinterpret_cast<QRgb*>(image.scanLine(y));
+            const float dy = std::abs(y + 0.5f - halfH) - (halfH - radius);
+            if (dy <= -1.0f)
+                continue;
+            for (int x = 0; x < image.width(); ++x) {
+                const float dx = std::abs(x + 0.5f - halfW) - (halfW - radius);
+                if (dx <= -1.0f)
+                    continue;
+                const float outside = std::hypot(std::max(dx, 0.0f), std::max(dy, 0.0f));
+                const float inside = std::min(std::max(dx, dy), 0.0f);
+                const float coverage = std::clamp(0.5f - (outside + inside - radius), 0.0f, 1.0f);
+                if (coverage >= 1.0f)
+                    continue;
+                const auto scale = static_cast<int>(coverage * 255.0f + 0.5f);
+                const QRgb pixel = row[x];
+                row[x] = qRgba(qRed(pixel) * scale / 255, qGreen(pixel) * scale / 255,
+                               qBlue(pixel) * scale / 255, qAlpha(pixel) * scale / 255);
+            }
+        }
+    }
+    if (size)
+        *size = image.size();
+    return image;
 }
 
 } // namespace ws

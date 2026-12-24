@@ -1792,6 +1792,7 @@ bool App::createWindow()
     m_qml->addImageProvider(u"fileicon"_s, new FileIconProvider); // engine takes ownership
     m_qml->addImageProvider(u"thumbnail"_s, new ThumbnailProvider); // result rows' pictures, videos, PDFs
     m_qml->addImageProvider(u"clipthumb"_s, new ClipThumbnailProvider); // clipboard rows' pictures
+    m_qml->addImageProvider(u"wallpaper"_s, new WallpaperProvider); // rounded-corner wallpaper pixels
     m_preview->addImageProviders(m_qml.get()); // the picture in the preview (Alt+P)
     m_launcher->contentPane()->filePreview()->addImageProviders(m_qml.get()); // the search panel's 预览 tab
     m_clipboard->filePreview()->addImageProviders(m_qml.get()); // a copied file, beside the clipboard's list
