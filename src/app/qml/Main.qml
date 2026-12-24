@@ -565,6 +565,24 @@ Window {
     flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     title: qsTr("Win顺")
 
+    // Windows 10: neither the window region nor the wallpaper mask clipped
+    // the corners on the user's machine (no Corners failure in the log, so
+    // SetWindowRgn succeeds yet DWM still shows the square surface), so
+    // mask the whole content to the rounded rectangle here, where QML
+    // itself decides what is drawn. The mask is created inline so it is
+    // not part of the content it masks.
+    contentItem.layer.enabled: window.selfRounded
+    contentItem.layer.effect: MultiEffect {
+        maskEnabled: true
+        maskSource: Rectangle {
+            width: window.width
+            height: window.height
+            radius: Theme.windowRadius
+            color: "white"
+            layer.enabled: true
+        }
+    }
+
     // 壁纸 (外观 › 壁纸): the chosen image behind everything, over the window
     // colour (or Mica), under the search row's layer and the rows. Its
     // opacity is the setting, so the words stay readable over any picture.
@@ -612,15 +630,21 @@ Window {
         }
     }
 
-    // The mask source must actually render for MultiEffect to read it:
-    // visible, white, and behind the background rectangle (z -1000), which
-    // covers it; a hidden mask left the wallpaper square (0.99.1035).
+    // The mask source must actually render for MultiEffect to read it, so
+    // it is visible and behind the background rectangle (z -1000), which
+    // covers it; a hidden mask left the wallpaper square (0.99.1035). Only
+    // its alpha masks, so it is painted the background colour, not white:
+    // square corners (or Windows 11) have no background rectangle over it,
+    // and a white mask showed through a translucent wallpaper there, and
+    // filled the window white with no wallpaper at all. With no wallpaper
+    // there is nothing to mask, so it stays hidden then.
     Rectangle {
         id: wallpaperMask
         anchors.fill: parent
         z: -1001
         radius: Theme.windowRadius
-        color: "white"
+        color: Theme.background
+        visible: SystemTheme.wallpaperUrl.toString().length > 0
         layer.enabled: true
     }
 
