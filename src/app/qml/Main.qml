@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Effects
-import QtQuick.Shapes
 import WinShun
 
 // The launcher window: search bar, up to eight results, status footer.
@@ -581,8 +580,13 @@ Window {
         id: wallpaper
         objectName: "launcherWallpaper"
         anchors.fill: parent
+        // Windows 10 rounded corners: inset by the radius so the square
+        // picture never reaches the corner arcs; the rounded background
+        // rectangle behind it shows as a thin frame instead. Masking and
+        // shape-filling the picture both failed on the user's machine.
+        anchors.margins: window.selfRounded ? Theme.windowRadius : 0
         z: -999
-        visible: !window.selfRounded && SystemTheme.wallpaperUrl.toString().length > 0
+        visible: SystemTheme.wallpaperUrl.toString().length > 0
         source: SystemTheme.wallpaperUrl
         opacity: SystemTheme.wallpaperOpacity / 100
         fillMode: Image.PreserveAspectCrop
@@ -591,10 +595,6 @@ Window {
         smooth: true
         mipmap: true
         sourceSize: Qt.size(1920, 1080)
-        // On Windows 10 rounded corners this image is not drawn directly:
-        // the Shape below fills a rounded rectangle with it, so the
-        // picture corners are cut by the path itself. Masking the image
-        // (MultiEffect) never took effect on the user's machine.
 
         // Re-read on every appearance change, not only through the bindings
         // above: the opacity slider previews from the settings window (its
@@ -603,39 +603,9 @@ Window {
         Connections {
             target: SystemTheme
             function onChanged() {
-                wallpaper.visible = !window.selfRounded && SystemTheme.wallpaperUrl.toString().length > 0
+                wallpaper.visible = SystemTheme.wallpaperUrl.toString().length > 0
                 wallpaper.source = SystemTheme.wallpaperUrl
                 wallpaper.opacity = SystemTheme.wallpaperOpacity / 100
-                wallpaperShape.visible = window.selfRounded && SystemTheme.wallpaperUrl.toString().length > 0
-                wallpaperShape.opacity = SystemTheme.wallpaperOpacity / 100
-            }
-        }
-    }
-
-    Shape {
-        id: wallpaperShape
-        anchors.fill: parent
-        z: -999
-        visible: window.selfRounded && SystemTheme.wallpaperUrl.toString().length > 0
-        opacity: SystemTheme.wallpaperOpacity / 100
-        preferredRendererType: Shape.CurveRenderer
-        ShapePath {
-            strokeWidth: -1
-            fillItem: wallpaper
-            // fillItem maps the picture 1:1; scale it to cover the
-            // window and centre it, as PreserveAspectCrop did.
-            fillTransform: {
-                const iw = Math.max(1, wallpaper.implicitWidth)
-                const ih = Math.max(1, wallpaper.implicitHeight)
-                const s = Math.max(wallpaperShape.width / iw, wallpaperShape.height / ih)
-                return PlanarTransform.fromAffineMatrix(s, 0, 0, s,
-                    (wallpaperShape.width - iw * s) / 2,
-                    (wallpaperShape.height - ih * s) / 2)
-            }
-            PathRectangle {
-                x: 0; y: 0
-                width: wallpaperShape.width; height: wallpaperShape.height
-                radius: Theme.windowRadius
             }
         }
     }
