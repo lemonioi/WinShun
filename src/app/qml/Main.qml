@@ -622,6 +622,16 @@ Window {
         ShapePath {
             strokeWidth: -1
             fillItem: wallpaper
+            // fillItem maps the picture 1:1; scale it to cover the
+            // window and centre it, as PreserveAspectCrop did.
+            fillTransform: {
+                const iw = Math.max(1, wallpaper.implicitWidth)
+                const ih = Math.max(1, wallpaper.implicitHeight)
+                const s = Math.max(wallpaperShape.width / iw, wallpaperShape.height / ih)
+                return PlanarTransform.fromAffineMatrix(s, 0, 0, s,
+                    (wallpaperShape.width - iw * s) / 2,
+                    (wallpaperShape.height - ih * s) / 2)
+            }
             PathRectangle {
                 x: 0; y: 0
                 width: wallpaperShape.width; height: wallpaperShape.height

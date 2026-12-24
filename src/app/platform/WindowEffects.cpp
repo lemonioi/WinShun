@@ -354,7 +354,11 @@ void applyFramelessToHwnd(HWND hwnd, bool backdrop, WindowShadow shadow)
     // Qt/WindowFrame still own hit testing and resizing.
     if (::SetWindowSubclass(hwnd, nativeFrameProc, 0, 0)) {
         const LONG_PTR style = ::GetWindowLongPtrW(hwnd, GWL_STYLE);
-        const LONG_PTR wanted = shadow == WindowShadow::Standard ? (style | WS_CAPTION) : (style & ~WS_CAPTION);
+        // Windows 10 self-drawn corners: no caption and no DWM frame
+        // extension, or DWM composes a square frame over the rounded
+        // content whatever the window region says.
+        const bool selfRounded = g_round.load() && !nativeWindowCorners();
+        const LONG_PTR wanted = shadow == WindowShadow::Standard && !selfRounded ? (style | WS_CAPTION) : (style & ~WS_CAPTION);
         ::SetWindowLongPtrW(hwnd, GWL_STYLE, wanted);
         ::SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
             SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
@@ -364,7 +368,8 @@ void applyFramelessToHwnd(HWND hwnd, bool backdrop, WindowShadow shadow)
     ::DwmSetWindowAttribute(hwnd, kBorderColor, g_compositedPreview ? &noBorder : &kColorDefault, sizeof kColorDefault);
     // Extend a single pixel for DWM's shadow when the native frame/corner
     // style supports it, without exposing the system's caption buttons.
-    const MARGINS margins {0, 0, 1, 0};
+    const bool selfRounded = g_round.load() && !nativeWindowCorners();
+    const MARGINS margins = selfRounded ? MARGINS {0, 0, 0, 0} : MARGINS {0, 0, 1, 0};
     ::DwmExtendFrameIntoClientArea(hwnd, &margins);
     // The backdrop fills the whole window, frame extended or not; extended,
     // DWM would also draw its caption buttons on it, next to ours.
