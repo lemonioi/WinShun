@@ -10,6 +10,7 @@
 #include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QImage>
+#include <QMutex>
 #include <QOperatingSystemVersion>
 #include <QPalette>
 #include <QPointer>
@@ -475,6 +476,19 @@ bool AppearanceHub::nativeEventFilter(const QByteArray& eventType, void* message
 QImage WallpaperProvider::requestImage(const QString& id, QSize* size, const QSize& requestedSize)
 {
     const QString path = SystemTheme::wallpaperPath();
+    static QMutex cacheMutex;
+    static QHash<QString, QImage> cache;
+    const QString key = path + QLatin1Char('|') + id + QLatin1Char('|')
+        + QString::number(requestedSize.width()) + QLatin1Char('x')
+        + QString::number(requestedSize.height());
+    {
+        QMutexLocker lock(&cacheMutex);
+        if (const auto it = cache.constFind(key); it != cache.constEnd()) {
+            if (size)
+                *size = it->size();
+            return *it;
+        }
+    }
     QImage source(path);
     if (source.isNull() || requestedSize.isEmpty())
         return {};
@@ -514,6 +528,12 @@ QImage WallpaperProvider::requestImage(const QString& id, QSize* size, const QSi
     }
     if (size)
         *size = image.size();
+    {
+        QMutexLocker lock(&cacheMutex);
+        if (cache.size() > 8)
+            cache.clear();
+        cache.insert(key, image);
+    }
     return image;
 }
 
