@@ -604,6 +604,18 @@ Window {
         // corners, where PreserveAspectCrop re-cropped and magnified or
         // cut the arcs whenever the settled size lagged the window's.
         fillMode: window.selfRounded ? Image.Stretch : Image.PreserveAspectCrop
+        // Belt and braces: clip the picture to the corner radius here too.
+        // The provider rounds its pixels, but whenever its size lagged the
+        // window's a square corner still poked out at the bottom left.
+        // The mask gradient sits inside 0..1 (0.3..0.7): at the defaults
+        // (0 and 1) MultiEffect silently does not mask at all.
+        layer.enabled: window.selfRounded
+        layer.effect: MultiEffect {
+            maskEnabled: true
+            maskSource: wallpaperMask
+            maskThresholdMin: 0.3
+            maskSpreadAtMin: 0.4
+        }
         asynchronous: true
         cache: true
         smooth: true
@@ -643,6 +655,18 @@ Window {
                 wallpaper.opacity = SystemTheme.wallpaperOpacity / 100
             }
         }
+    }
+
+    Rectangle {
+        id: wallpaperMask
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: window.panel ? parent.height : layout.implicitHeight
+        radius: Theme.windowRadius
+        color: "white"
+        visible: false
+        layer.enabled: true
     }
 
     Binding {
