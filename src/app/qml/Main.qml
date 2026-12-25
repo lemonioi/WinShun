@@ -590,7 +590,11 @@ Window {
               + "/" + Qt.md5(SystemTheme.wallpaperUrl.toString())
             : SystemTheme.wallpaperUrl
         opacity: SystemTheme.wallpaperOpacity / 100
-        fillMode: Image.PreserveAspectCrop
+        // The provider already cover-cropped to the window size; stretching
+        // that exact picture keeps its rounded corners on the window's
+        // corners, where PreserveAspectCrop re-cropped and magnified or
+        // cut the arcs whenever the settled size lagged the window's.
+        fillMode: window.selfRounded ? Image.Stretch : Image.PreserveAspectCrop
         asynchronous: true
         cache: true
         smooth: true
