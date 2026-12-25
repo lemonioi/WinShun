@@ -569,7 +569,13 @@ Window {
     // colour (or Mica), under the search row's layer and the rows. Its
     // opacity is the setting, so the words stay readable over any picture.
     Rectangle {
-        anchors.fill: parent
+        // The content's height, not the window's: the window can stand
+        // taller than the layout (WindowEdge), and a layer filling it
+        // pokes a square corner out under the content's arc.
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: window.panel ? parent.height : layout.implicitHeight
         z: -1000
         radius: Theme.windowRadius
         visible: window.selfRounded
@@ -579,7 +585,10 @@ Window {
     Image {
         id: wallpaper
         objectName: "launcherWallpaper"
-        anchors.fill: parent
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: window.panel ? parent.height : layout.implicitHeight
         z: -999
         visible: SystemTheme.wallpaperUrl.toString().length > 0
         // Windows 10 rounded corners: the picture comes from the wallpaper
