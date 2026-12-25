@@ -126,10 +126,13 @@ LRESULT CALLBACK nativeFrameProc(HWND window, UINT message, WPARAM wParam, LPARA
     case WM_STYLECHANGING:
         if (static_cast<int>(wParam) == GWL_STYLE) {
             auto* styles = reinterpret_cast<STYLESTRUCT*>(lParam);
-            // The caption is what gives the full shadow (setWindowShadow).
+            // The caption is what gives the full shadow (setWindowShadow),
+            // except on Windows 10 rounded corners, where it brings DWM's
+            // square frame back over the self-drawn arc.
             if (styles->styleNew & WS_CHILD)
                 break;
-            if (shadowOf(window) == WindowShadow::Standard)
+            if (shadowOf(window) == WindowShadow::Standard
+                && !(g_round.load() && !nativeWindowCorners()))
                 styles->styleNew |= WS_CAPTION;
             else
                 styles->styleNew &= ~WS_CAPTION;
@@ -162,12 +165,11 @@ LRESULT CALLBACK nativeFrameProc(HWND window, UINT message, WPARAM wParam, LPARA
 }
 
 // Windows 11 rounds by DWM's corner preference. Windows 10 has no such
-// preference, so there the rounded setting cuts the window to a rounded
-// region instead (this fork's choice; upstream keeps Windows 10 square,
-// GitHub #165): the trade is the DWM shadow, which a region turns off, and
-// a corner arc with no border line of its own (WindowEdge.qml's square edge
-// is clipped by the region). Square, maximized, or shadowless windows get
-// no region, as on Windows 11. Callers hold g_cornerMutex.
+// preference, so there the corners are self-drawn per-pixel alpha: a
+// transparent window, a rounded background and border, and the wallpaper
+// rounded in its pixels (WallpaperProvider). No window region: a region
+// is a binary hard edge, and over the anti-aliased alpha arc it read as
+// burrs on the corner edge. Callers hold g_cornerMutex.
 void applyWindowCorners(HWND window, int style)
 {
     const bool round = g_round.load()
@@ -177,25 +179,7 @@ void applyWindowCorners(HWND window, int style)
         ::DwmSetWindowAttribute(window, kCornerPreference, &value, sizeof value);
         return;
     }
-    RECT rect {};
-    if (!round || ::IsZoomed(window) || !::GetWindowRect(window, &rect)) {
-        ::SetWindowRgn(window, nullptr, TRUE);
-        return;
-    }
-    const int width = rect.right - rect.left;
-    const int height = rect.bottom - rect.top;
-    if (width <= 0 || height <= 0)
-        return;
-    // The radii DWM uses on Windows 11 (Theme.windowRadius), in physical
-    // pixels: exactly the arc WindowEdge draws its border on, so no fringe
-    // of window background steps out beyond the border (a binary region has
-    // no antialiasing of its own; the border's arc is what reads smooth).
-    const int radius = (style == kCornerSmall ? 4 : 8) * static_cast<int>(::GetDpiForWindow(window)) / 96;
-    // CreateRoundRectRgn's right and bottom are exclusive, hence +1.
-    if (const HRGN region = ::CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2)) {
-        if (!::SetWindowRgn(window, region, TRUE)) // the window owns the region now
-            qWarning("Corners: SetWindowRgn failed (%lu) for %dx%d r%d", ::GetLastError(), width, height, radius);
-    }
+    ::SetWindowRgn(window, nullptr, TRUE);
 }
 
 // Before Windows 10 20H1 (build 18985) the same attribute was 19: on 1809
@@ -887,10 +871,14 @@ void setWindowShadow(QWindow* window, WindowShadow shadow)
         const auto corners = reinterpret_cast<INT_PTR>(::GetPropW(hwnd, kCornerStyle));
         applyWindowCorners(hwnd, corners ? static_cast<int>(corners) : kCornerRound);
     }
-    // nativeFrameProc adds the caption or takes it away, as the property says.
+    // nativeFrameProc adds the caption or takes it away, as the property
+    // says; Windows 10 rounded corners keep it off (applyFramelessToHwnd),
+    // so the standard shadow must not put it back here either.
     const LONG_PTR style = ::GetWindowLongPtrW(hwnd, GWL_STYLE);
     const bool caption = (style & WS_CAPTION) == WS_CAPTION;
-    if (caption == (shadow == WindowShadow::Standard))
+    const bool wanted = shadow == WindowShadow::Standard
+        && !(g_round.load() && !nativeWindowCorners());
+    if (caption == wanted)
         return;
     ::SetWindowLongPtrW(hwnd, GWL_STYLE, caption ? style & ~WS_CAPTION : style | WS_CAPTION);
     ::SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
