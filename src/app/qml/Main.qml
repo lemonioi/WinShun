@@ -591,54 +591,17 @@ Window {
         height: window.panel ? parent.height : layout.implicitHeight
         z: -999
         visible: SystemTheme.wallpaperUrl.toString().length > 0
-        // Windows 10 rounded corners: the picture comes from the wallpaper
-        // provider with its corners rounded in the pixels (per-pixel
-        // alpha); masks and shape fills never cut it there.
-        source: window.selfRounded && SystemTheme.wallpaperUrl.toString().length > 0
-            ? "image://wallpaper/" + Math.round(Theme.windowRadius * Screen.devicePixelRatio)
-              + "/" + Qt.md5(SystemTheme.wallpaperUrl.toString())
-            : SystemTheme.wallpaperUrl
+        // The plain picture, as it always was; on Windows 10 the rounded
+        // corners are cut by the mask below, not by regenerating it.
+        source: SystemTheme.wallpaperUrl
         opacity: SystemTheme.wallpaperOpacity / 100
         // The provider already cover-cropped to the window size; stretching
         // that exact picture keeps its rounded corners on the window's
         // corners, where PreserveAspectCrop re-cropped and magnified or
         // cut the arcs whenever the settled size lagged the window's.
-        fillMode: window.selfRounded ? Image.Stretch : Image.PreserveAspectCrop
+        fillMode: Image.PreserveAspectCrop
         // Belt and braces: clip the picture to the corner radius here too.
-        // The provider rounds its pixels, but whenever its size lagged the
-        // window's a square corner still poked out at the bottom left.
-        // The mask gradient sits inside 0..1 (0.3..0.7): at the defaults
-        // (0 and 1) MultiEffect silently does not mask at all.
-        layer.enabled: window.selfRounded
-        layer.effect: MultiEffect {
-            maskEnabled: true
-            maskSource: wallpaperMask
-            maskThresholdMin: 0.3
-            maskSpreadAtMin: 0.4
-        }
-        asynchronous: true
-        cache: true
-        smooth: true
-        mipmap: true
-        // The provider rounds the corners at the size asked for, so the
-        // size follows the window -- but only once it settles: asking on
-        // every animation frame regenerated the picture continuously.
-        property size settledSize: Qt.size(0, 0)
-        sourceSize: window.selfRounded && settledSize.width > 0
-            ? settledSize
-            : Qt.size(1920, 1080)
-        onWidthChanged: settle.restart()
-        onHeightChanged: settle.restart()
-        Component.onCompleted: settledSize = Qt.size(
-            Math.round(width * Screen.devicePixelRatio),
-            Math.round(height * Screen.devicePixelRatio))
-        Timer {
-            id: settle
-            interval: 250
-            onTriggered: wallpaper.settledSize = Qt.size(
-                Math.round(wallpaper.width * Screen.devicePixelRatio),
-                Math.round(wallpaper.height * Screen.devicePixelRatio))
-        }
+        sourceSize: Qt.size(1920, 1080)
 
         // Re-read on every appearance change, not only through the bindings
         // above: the opacity slider previews from the settings window (its
@@ -648,10 +611,7 @@ Window {
             target: SystemTheme
             function onChanged() {
                 wallpaper.visible = SystemTheme.wallpaperUrl.toString().length > 0
-                wallpaper.source = window.selfRounded && SystemTheme.wallpaperUrl.toString().length > 0
-                    ? "image://wallpaper/" + Math.round(Theme.windowRadius * Screen.devicePixelRatio)
-                      + "/" + Qt.md5(SystemTheme.wallpaperUrl.toString())
-                    : SystemTheme.wallpaperUrl
+                wallpaper.source = SystemTheme.wallpaperUrl
                 wallpaper.opacity = SystemTheme.wallpaperOpacity / 100
             }
         }
@@ -664,8 +624,10 @@ Window {
         anchors.right: parent.right
         height: window.panel ? parent.height : layout.implicitHeight
         radius: Theme.windowRadius
-        color: "white"
-        visible: false
+        // Visible, behind the backdrop: a hidden mask source is not
+        // rendered for the effect to read.
+        z: -1001
+        color: Theme.background
         layer.enabled: true
     }
 
