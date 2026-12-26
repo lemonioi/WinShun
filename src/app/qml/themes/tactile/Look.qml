@@ -33,7 +33,7 @@ QtObject {
     // ---- geometry (logical px; even, so 150 % lands on whole pixels) ----------
     // The window is Windows' own (DWM: 8 on Windows 11), as fluent's. What
     // sits by its corners is concentric with it: inner = max(8 − inset, 4).
-    readonly property real windowRadius: SystemTheme.roundedCorners ? 8 : 0
+    readonly property real windowRadius: SystemTheme.roundedCorners && SystemTheme.nativeWindowBorder ? 8 : 0
     readonly property int searchInset: 10        // groove to the window edge (top, left, right)
     readonly property int searchRadius: r(Math.max(4, 8 - searchInset)) // by the window's corners: 4
     readonly property int grooveKeyInset: 7      // keys in the groove: 7 from its top, bottom, right

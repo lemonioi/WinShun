@@ -16,7 +16,7 @@ QtObject {
     readonly property bool backdropCapable: false
     readonly property bool animations: SystemTheme.animations
     readonly property bool dwmEdge: SystemTheme.nativeWindowBorder
-    readonly property real windowRadius: SystemTheme.roundedCorners ? 8 : 0
+    readonly property real windowRadius: SystemTheme.roundedCorners && SystemTheme.nativeWindowBorder ? 8 : 0
 
     function r(v: real): real { return SystemTheme.roundedCorners ? v : 0 }
     function pill(size: real): real { return r(size / 2) }

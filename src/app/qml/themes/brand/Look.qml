@@ -89,7 +89,7 @@ QtObject {
     // ---- Geometry ----
     // The window is Windows' own (DWM: 8 on Windows 11), as fluent's. What
     // sits by its corners is concentric with it: inner = max(8 − inset, 4).
-    readonly property real windowRadius: SystemTheme.roundedCorners ? 8 : 0
+    readonly property real windowRadius: SystemTheme.roundedCorners && SystemTheme.nativeWindowBorder ? 8 : 0
     readonly property int fieldInset: 10 // search field from the window edge (all sides of the row)
     readonly property int fieldRadius: r(Math.max(4, 8 - fieldInset)) // by the window's corners: 4
     // The taskbar box stands for this field (C++, Theme.nativeLook).

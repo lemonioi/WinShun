@@ -100,8 +100,6 @@ void disableLegacyFrameTheme(HWND hwnd)
         setTheme(hwnd, L"", L"");
 }
 
-void applyWindowCorners(HWND window, int style); // below; the resize case re-applies it
-
 LRESULT CALLBACK nativeFrameProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR)
 {
     switch (message) {
@@ -126,37 +124,15 @@ LRESULT CALLBACK nativeFrameProc(HWND window, UINT message, WPARAM wParam, LPARA
     case WM_STYLECHANGING:
         if (static_cast<int>(wParam) == GWL_STYLE) {
             auto* styles = reinterpret_cast<STYLESTRUCT*>(lParam);
-            // The caption is what gives the full shadow (setWindowShadow),
-            // except on Windows 10 rounded corners, where it brings DWM's
-            // square frame back over the self-drawn arc.
+            // The caption is what gives the full shadow (setWindowShadow).
             if (styles->styleNew & WS_CHILD)
                 break;
-            if (shadowOf(window) == WindowShadow::Standard
-                && !(g_round.load() && !nativeWindowCorners()))
+            if (shadowOf(window) == WindowShadow::Standard)
                 styles->styleNew |= WS_CAPTION;
             else
                 styles->styleNew &= ~WS_CAPTION;
         }
         break;
-    case WM_SIZE:
-    case WM_DPICHANGED: {
-        // Windows 10's rounded corners are a window region (applyWindowCorners),
-        // which is sized to the window: cut it again at the new size or scale.
-        // On Windows 11 this only re-asks DWM for the same preference. Not
-        // WM_WINDOWPOSCHANGED: SetWindowRgn sends it synchronously, so
-        // re-cutting there recursed into this handler, which then tried to
-        // take g_cornerMutex again and terminated the program (the fork's
-        // 0.99.1033 start-up crash). try_lock for the same reason: a nested
-        // size message during the cut needs no second cut.
-        const LRESULT result = ::DefSubclassProc(window, message, wParam, lParam);
-        std::unique_lock lock(g_cornerMutex, std::try_to_lock);
-        if (!lock.owns_lock())
-            return result;
-        const auto style = reinterpret_cast<INT_PTR>(::GetPropW(window, kCornerStyle));
-        if (style == kCornerRound || style == kCornerSmall)
-            applyWindowCorners(window, static_cast<int>(style));
-        return result;
-    }
     case WM_NCDESTROY:
         ::RemoveWindowSubclass(window, nativeFrameProc, id);
         break;
@@ -164,22 +140,16 @@ LRESULT CALLBACK nativeFrameProc(HWND window, UINT message, WPARAM wParam, LPARA
     return ::DefSubclassProc(window, message, wParam, lParam);
 }
 
-// Windows 11 rounds by DWM's corner preference. Windows 10 has no such
-// preference, so there the corners are self-drawn per-pixel alpha: a
-// transparent window, a rounded background and border, and the wallpaper
-// rounded in its pixels (WallpaperProvider). No window region: a region
-// is a binary hard edge, and over the anti-aliased alpha arc it read as
-// burrs on the corner edge. Callers hold g_cornerMutex.
+// Windows 10 has no DWM corner preference, and drawn corners conflict with
+// DWM's frame there: a window region turns its shadow off, and its border
+// shows through the corners' transparent pixels (GitHub #165; QWindowKit and
+// Telegram Desktop came to the same). Square there, with DWM's frame and
+// shadow, as VS Code and Windows Terminal; the setting still rounds the
+// controls inside (Theme.qml).
 void applyWindowCorners(HWND window, int style)
 {
-    const bool round = g_round.load()
-        && (nativeWindowCorners() ? shadowOf(window) != WindowShadow::None : true);
-    if (nativeWindowCorners()) {
-        const int value = round ? style : kCornerSquare;
-        ::DwmSetWindowAttribute(window, kCornerPreference, &value, sizeof value);
-        return;
-    }
-    ::SetWindowRgn(window, nullptr, TRUE);
+    const int value = g_round.load() && nativeWindowCorners() && shadowOf(window) != WindowShadow::None ? style : kCornerSquare;
+    ::DwmSetWindowAttribute(window, kCornerPreference, &value, sizeof value);
 }
 
 // Before Windows 10 20H1 (build 18985) the same attribute was 19: on 1809
@@ -338,22 +308,18 @@ void applyFramelessToHwnd(HWND hwnd, bool backdrop, WindowShadow shadow)
     // Qt/WindowFrame still own hit testing and resizing.
     if (::SetWindowSubclass(hwnd, nativeFrameProc, 0, 0)) {
         const LONG_PTR style = ::GetWindowLongPtrW(hwnd, GWL_STYLE);
-        // Windows 10 self-drawn corners: no caption and no DWM frame
-        // extension, or DWM composes a square frame over the rounded
-        // content whatever the window region says.
-        const bool selfRounded = g_round.load() && !nativeWindowCorners();
-        const LONG_PTR wanted = shadow == WindowShadow::Standard && !selfRounded ? (style | WS_CAPTION) : (style & ~WS_CAPTION);
+        const LONG_PTR wanted = shadow == WindowShadow::Standard ? (style | WS_CAPTION) : (style & ~WS_CAPTION);
         ::SetWindowLongPtrW(hwnd, GWL_STYLE, wanted);
         ::SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
             SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
     }
+    setWindowCorners(hwnd);
     // Windows 10 draws no border here; the preview of it on Windows 11 neither.
     constexpr COLORREF noBorder = 0xFFFFFFFE; // DWMWA_COLOR_NONE
     ::DwmSetWindowAttribute(hwnd, kBorderColor, g_compositedPreview ? &noBorder : &kColorDefault, sizeof kColorDefault);
     // Extend a single pixel for DWM's shadow when the native frame/corner
     // style supports it, without exposing the system's caption buttons.
-    const bool selfRounded = g_round.load() && !nativeWindowCorners();
-    const MARGINS margins = selfRounded ? MARGINS {0, 0, 0, 0} : MARGINS {0, 0, 1, 0};
+    const MARGINS margins {0, 0, 1, 0};
     ::DwmExtendFrameIntoClientArea(hwnd, &margins);
     // The backdrop fills the whole window, frame extended or not; extended,
     // DWM would also draw its caption buttons on it, next to ours.
@@ -364,9 +330,6 @@ void applyFramelessToHwnd(HWND hwnd, bool backdrop, WindowShadow shadow)
         ::RemovePropW(hwnd, kBackdropWindow);
         ::DwmSetWindowAttribute(hwnd, kSystemBackdropType, &kBackdropNone, sizeof kBackdropNone);
     }
-    // Last: the frame extension above must not leave a square frame over
-    // Windows 10's rounded region.
-    setWindowCorners(hwnd);
 }
 
 constexpr QLatin1StringView kStyleKeeperName("__ws_framelessStyleKeeper");
@@ -871,14 +834,10 @@ void setWindowShadow(QWindow* window, WindowShadow shadow)
         const auto corners = reinterpret_cast<INT_PTR>(::GetPropW(hwnd, kCornerStyle));
         applyWindowCorners(hwnd, corners ? static_cast<int>(corners) : kCornerRound);
     }
-    // nativeFrameProc adds the caption or takes it away, as the property
-    // says; Windows 10 rounded corners keep it off (applyFramelessToHwnd),
-    // so the standard shadow must not put it back here either.
+    // nativeFrameProc adds the caption or takes it away, as the property says.
     const LONG_PTR style = ::GetWindowLongPtrW(hwnd, GWL_STYLE);
     const bool caption = (style & WS_CAPTION) == WS_CAPTION;
-    const bool wanted = shadow == WindowShadow::Standard
-        && !(g_round.load() && !nativeWindowCorners());
-    if (caption == wanted)
+    if (caption == (shadow == WindowShadow::Standard))
         return;
     ::SetWindowLongPtrW(hwnd, GWL_STYLE, caption ? style & ~WS_CAPTION : style | WS_CAPTION);
     ::SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,

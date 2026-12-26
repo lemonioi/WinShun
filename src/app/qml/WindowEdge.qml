@@ -52,8 +52,7 @@ Item {
 
     // Windows 10's edge, the same in every style.
     Hook {
-        width: parent.width
-        height: edge.contentHeight > 0 ? edge.contentHeight : parent.height
+        anchors.fill: parent
         part: Theme.base.windowFrame
         paint: "edge"
         extra: ({nativeEdge: edge.nativeEdge})

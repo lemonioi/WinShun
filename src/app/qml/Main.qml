@@ -560,7 +560,7 @@ Window {
     // the region cut alone left it (and the wallpaper over it) square
     // outside the border arc, so there the colour moves into the rounded
     // rectangle below and the window itself is transparent.
-    readonly property bool selfRounded: SystemTheme.roundedCorners && !SystemTheme.nativeWindowBorder
+    readonly property bool selfRounded: false // custom Windows 10 corners removed; upstream square frame
     color: selfRounded || (Theme.backdrop && SystemTheme.materials && (window.active || window.arriving || SystemTheme.uiStyle === "liquid")) ? "transparent" : Theme.background
     flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     title: qsTr("Win顺")
@@ -601,42 +601,14 @@ Window {
         height: window.panel ? parent.height : layout.implicitHeight
         z: -999
         visible: SystemTheme.wallpaperUrl.toString().length > 0
-        // Windows 10 rounded corners: the picture comes from the wallpaper
-        // provider with its corners rounded in the pixels (per-pixel
-        // alpha); masks and shape fills never cut it there.
-        source: window.selfRounded && SystemTheme.wallpaperUrl.toString().length > 0
-            ? "image://wallpaper/" + Math.round(Theme.windowRadius * Screen.devicePixelRatio)
-              + "/" + Qt.md5(SystemTheme.wallpaperUrl.toString())
-            : SystemTheme.wallpaperUrl
+        source: SystemTheme.wallpaperUrl
         opacity: SystemTheme.wallpaperOpacity / 100
-        // The provider already cover-cropped to the window size; stretching
-        // that exact picture keeps its rounded corners on the window's
-        // corners, where PreserveAspectCrop re-cropped and magnified or
-        // cut the arcs whenever the settled size lagged the window's.
-        fillMode: window.selfRounded ? Image.Stretch : Image.PreserveAspectCrop
+        fillMode: Image.PreserveAspectCrop
         asynchronous: true
         cache: true
         smooth: true
         mipmap: true
-        // The provider rounds the corners at the size asked for, so the
-        // size follows the window -- but only once it settles: asking on
-        // every animation frame regenerated the picture continuously.
-        property size settledSize: Qt.size(0, 0)
-        sourceSize: window.selfRounded && settledSize.width > 0
-            ? settledSize
-            : Qt.size(1920, 1080)
-        onWidthChanged: settle.restart()
-        onHeightChanged: settle.restart()
-        Component.onCompleted: settledSize = Qt.size(
-            Math.round(width * Screen.devicePixelRatio),
-            Math.round(height * Screen.devicePixelRatio))
-        Timer {
-            id: settle
-            interval: 250
-            onTriggered: wallpaper.settledSize = Qt.size(
-                Math.round(wallpaper.width * Screen.devicePixelRatio),
-                Math.round(wallpaper.height * Screen.devicePixelRatio))
-        }
+        sourceSize: Qt.size(1920, 1080)
 
         // Re-read on every appearance change, not only through the bindings
         // above: the opacity slider previews from the settings window (its
@@ -646,10 +618,7 @@ Window {
             target: SystemTheme
             function onChanged() {
                 wallpaper.visible = SystemTheme.wallpaperUrl.toString().length > 0
-                wallpaper.source = window.selfRounded && SystemTheme.wallpaperUrl.toString().length > 0
-                    ? "image://wallpaper/" + Math.round(Theme.windowRadius * Screen.devicePixelRatio)
-                      + "/" + Qt.md5(SystemTheme.wallpaperUrl.toString())
-                    : SystemTheme.wallpaperUrl
+                wallpaper.source = SystemTheme.wallpaperUrl
                 wallpaper.opacity = SystemTheme.wallpaperOpacity / 100
             }
         }
@@ -3026,6 +2995,6 @@ Window {
         objectName: "windowEdge"
         fill: Theme.background
         contentHeight: window.panel ? 0 : layout.implicitHeight
-        nativeEdge: window.selfRounded || (window.panel ? SystemTheme.nativeWindowBorder : SystemTheme.searchNativeBorder) // 搜索框阴影 (GitHub #412): the box's
+        nativeEdge: window.panel ? SystemTheme.nativeWindowBorder : SystemTheme.searchNativeBorder // 搜索框阴影 (GitHub #412): the box's
     }
 }

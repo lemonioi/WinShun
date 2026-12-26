@@ -26,7 +26,7 @@ QtObject {
     // the window, 8 on Windows 11), in every style. On Windows 10 the window
     // draws the edge (windowFrame, "edge").
     readonly property bool dwmEdge: SystemTheme.nativeWindowBorder
-    property real windowRadius: SystemTheme.roundedCorners ? 8 : 0
+    property real windowRadius: SystemTheme.roundedCorners && SystemTheme.nativeWindowBorder ? 8 : 0
 
     // ---- radii
     property real cardRadius: r(6)
