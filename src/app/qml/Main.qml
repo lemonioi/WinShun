@@ -579,6 +579,16 @@ Window {
         z: -1000
         radius: Theme.windowRadius
         visible: window.selfRounded
+        // Self-drawn shadow, as the reference app paints its own: no
+        // border line, the rounded backdrop casts it.
+        layer.enabled: window.selfRounded
+        layer.effect: MultiEffect {
+            shadowEnabled: true
+            shadowBlur: 0.6
+            shadowOpacity: 0.35
+            shadowVerticalOffset: 4
+            shadowHorizontalOffset: 0
+        }
         color: Theme.backdrop && SystemTheme.materials && (window.active || window.arriving || SystemTheme.uiStyle === "liquid") ? "transparent" : Theme.background
     }
 
@@ -591,17 +601,42 @@ Window {
         height: window.panel ? parent.height : layout.implicitHeight
         z: -999
         visible: SystemTheme.wallpaperUrl.toString().length > 0
-        // The plain picture, as it always was; on Windows 10 the rounded
-        // corners are cut by the mask below, not by regenerating it.
-        source: SystemTheme.wallpaperUrl
+        // Windows 10 rounded corners: the picture comes from the wallpaper
+        // provider with its corners rounded in the pixels (per-pixel
+        // alpha); masks and shape fills never cut it there.
+        source: window.selfRounded && SystemTheme.wallpaperUrl.toString().length > 0
+            ? "image://wallpaper/" + Math.round(Theme.windowRadius * Screen.devicePixelRatio)
+              + "/" + Qt.md5(SystemTheme.wallpaperUrl.toString())
+            : SystemTheme.wallpaperUrl
         opacity: SystemTheme.wallpaperOpacity / 100
         // The provider already cover-cropped to the window size; stretching
         // that exact picture keeps its rounded corners on the window's
         // corners, where PreserveAspectCrop re-cropped and magnified or
         // cut the arcs whenever the settled size lagged the window's.
-        fillMode: Image.PreserveAspectCrop
-        // Belt and braces: clip the picture to the corner radius here too.
-        sourceSize: Qt.size(1920, 1080)
+        fillMode: window.selfRounded ? Image.Stretch : Image.PreserveAspectCrop
+        asynchronous: true
+        cache: true
+        smooth: true
+        mipmap: true
+        // The provider rounds the corners at the size asked for, so the
+        // size follows the window -- but only once it settles: asking on
+        // every animation frame regenerated the picture continuously.
+        property size settledSize: Qt.size(0, 0)
+        sourceSize: window.selfRounded && settledSize.width > 0
+            ? settledSize
+            : Qt.size(1920, 1080)
+        onWidthChanged: settle.restart()
+        onHeightChanged: settle.restart()
+        Component.onCompleted: settledSize = Qt.size(
+            Math.round(width * Screen.devicePixelRatio),
+            Math.round(height * Screen.devicePixelRatio))
+        Timer {
+            id: settle
+            interval: 250
+            onTriggered: wallpaper.settledSize = Qt.size(
+                Math.round(wallpaper.width * Screen.devicePixelRatio),
+                Math.round(wallpaper.height * Screen.devicePixelRatio))
+        }
 
         // Re-read on every appearance change, not only through the bindings
         // above: the opacity slider previews from the settings window (its
@@ -611,24 +646,13 @@ Window {
             target: SystemTheme
             function onChanged() {
                 wallpaper.visible = SystemTheme.wallpaperUrl.toString().length > 0
-                wallpaper.source = SystemTheme.wallpaperUrl
+                wallpaper.source = window.selfRounded && SystemTheme.wallpaperUrl.toString().length > 0
+                    ? "image://wallpaper/" + Math.round(Theme.windowRadius * Screen.devicePixelRatio)
+                      + "/" + Qt.md5(SystemTheme.wallpaperUrl.toString())
+                    : SystemTheme.wallpaperUrl
                 wallpaper.opacity = SystemTheme.wallpaperOpacity / 100
             }
         }
-    }
-
-    Rectangle {
-        id: wallpaperMask
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        height: window.panel ? parent.height : layout.implicitHeight
-        radius: Theme.windowRadius
-        // Visible, behind the backdrop: a hidden mask source is not
-        // rendered for the effect to read.
-        z: -1001
-        color: Theme.background
-        layer.enabled: true
     }
 
     Binding {
@@ -3002,6 +3026,6 @@ Window {
         objectName: "windowEdge"
         fill: Theme.background
         contentHeight: window.panel ? 0 : layout.implicitHeight
-        nativeEdge: window.panel ? SystemTheme.nativeWindowBorder : SystemTheme.searchNativeBorder // 搜索框阴影 (GitHub #412): the box's
+        nativeEdge: window.selfRounded || (window.panel ? SystemTheme.nativeWindowBorder : SystemTheme.searchNativeBorder) // 搜索框阴影 (GitHub #412): the box's
     }
 }
