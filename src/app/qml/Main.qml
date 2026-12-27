@@ -608,7 +608,8 @@ Window {
         cache: true
         smooth: true
         mipmap: true
-        sourceSize: Qt.size(1920, 1080)
+        // No sourceSize cap: decode at the picture's own resolution,
+        // a 1920 cap visibly softened large wallpapers.
 
         // Re-read on every appearance change, not only through the bindings
         // above: the opacity slider previews from the settings window (its
