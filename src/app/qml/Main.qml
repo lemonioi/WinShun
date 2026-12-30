@@ -601,15 +601,37 @@ Window {
         height: window.panel ? parent.height : layout.implicitHeight
         z: -999
         visible: SystemTheme.wallpaperUrl.toString().length > 0
-        source: SystemTheme.wallpaperUrl
+        // Through the C++ provider at the window's exact device size:
+        // it cover-crops with SmoothTransformation (area averaging), so
+        // the picture lands 1:1 on screen pixels. Letting the GPU shrink
+        // the full-size texture with mipmap looked visibly soft.
+        // Radius 0: square corners, no alpha mask.
+        source: stableSize.width > 0 && SystemTheme.wallpaperUrl.toString().length > 0
+            ? "image://wallpaper/0/" + encodeURIComponent(SystemTheme.wallpaperUrl.toString())
+            : ""
+        sourceSize: stableSize
         opacity: SystemTheme.wallpaperOpacity / 100
-        fillMode: Image.PreserveAspectCrop
+        fillMode: Image.Stretch
         asynchronous: true
         cache: true
         smooth: true
-        mipmap: true
-        // No sourceSize cap: decode at the picture's own resolution,
-        // a 1920 cap visibly softened large wallpapers.
+        mipmap: false
+
+        // Regenerate only once the size settles, so expanding the
+        // window does not redraw the wallpaper every frame.
+        property size stableSize: Qt.size(0, 0)
+        function settleSize() {
+            stableSize = Qt.size(Math.round(width * window.dpr),
+                                 Math.round(height * window.dpr))
+        }
+        Component.onCompleted: settleSize()
+        onWidthChanged: settleTimer.restart()
+        onHeightChanged: settleTimer.restart()
+        Timer {
+            id: settleTimer
+            interval: 250
+            onTriggered: wallpaper.settleSize()
+        }
 
         // Re-read on every appearance change, not only through the bindings
         // above: the opacity slider previews from the settings window (its
@@ -619,7 +641,10 @@ Window {
             target: SystemTheme
             function onChanged() {
                 wallpaper.visible = SystemTheme.wallpaperUrl.toString().length > 0
-                wallpaper.source = SystemTheme.wallpaperUrl
+                wallpaper.source = wallpaper.stableSize.width > 0
+                    && SystemTheme.wallpaperUrl.toString().length > 0
+                    ? "image://wallpaper/0/" + encodeURIComponent(SystemTheme.wallpaperUrl.toString())
+                    : ""
                 wallpaper.opacity = SystemTheme.wallpaperOpacity / 100
             }
         }
