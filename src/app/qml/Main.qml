@@ -565,7 +565,9 @@ Window {
     // rectangle below and the window itself is transparent.
     readonly property bool selfRounded: false // custom Windows 10 corners removed; upstream square frame
     color: selfRounded || (Theme.backdrop && SystemTheme.materials && (window.active || window.arriving || SystemTheme.uiStyle === "liquid")) ? "transparent" : Theme.background
-    flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+    // F11 on a monitor without a taskbar enters full screen. Suppress Qt's
+    // hidden caption and the font scan for it, as in CaptureOverlay (#893).
+    flags: Qt.Tool | Qt.FramelessWindowHint | Qt.CustomizeWindowHint | Qt.WindowStaysOnTopHint
     title: qsTr("Win顺")
 
     // 壁纸 (外观 › 壁纸): the chosen image behind everything, over the window
