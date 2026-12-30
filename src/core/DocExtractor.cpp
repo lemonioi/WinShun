@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cwchar>
 #include <string_view>
+#include <utility>
 
 using namespace std::chrono_literals;
 
@@ -24,9 +25,8 @@ constexpr auto kPageTime = 20s; // for one page to be drawn: one of a great many
 // A ceiling, not a reservation: a PDF page with a huge drawing can take over
 // a gigabyte while it is read (seen: 1.2 GB for a 94 MB manual).
 constexpr std::uint64_t kMaxProcessMemory = 2ull << 30;
-// The longest answer: the text, and its places and sheet names at their most.
-constexpr std::uint64_t kMaxPayload
-    = DocExtractor::kMaxText + doctext::kMaxPlaces * 12 + doctext::kMaxSheets * (2 + 0xFFFF) + 64;
+// In addition to the text: places, sheet names and the serialized header.
+constexpr std::uint64_t kMaxMetadata = doctext::kMaxPlaces * 12 + doctext::kMaxSheets * (2 + 0xFFFF) + 64;
 
 // How long a file may take: more for a larger one (a PDF of hundreds of pages).
 std::chrono::milliseconds timeFor(std::uint64_t size)
@@ -155,6 +155,7 @@ struct DocExtractor::Process {
     win32::UniqueHandle pipe;
     win32::UniqueHandle event;
     std::chrono::steady_clock::time_point idleSince;
+    bool firstRequest = true;
 
     // A request, with `after` right behind it, and its answer. Anything but
     // Done leaves the pipe in the middle of something: the process is to be
@@ -163,6 +164,20 @@ struct DocExtractor::Process {
         std::chrono::milliseconds time, const std::function<bool()>& cancelled, extractproto::Status& status,
         std::string& payload)
     {
+        // Distinguish new readers from work on an existing process, without
+        // logging file names or one event per document (官网 65d85f0f).
+        if (std::exchange(firstRequest, false) && diagnostics::enabled()) {
+            static std::atomic<unsigned> starts {0};
+            const unsigned count = starts.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (count <= 8 || count % 32 == 0) {
+                const char* purpose = request.magic == extractproto::kPagesMagic ? "pdf-pages"
+                    : request.magic == extractproto::kRenderMagic ? "render"
+                    : request.magic == extractproto::kListMagic || request.magic == extractproto::kMemberMagic ? "archive"
+                    : request.magic == extractproto::kTableMagic ? "table" : "text";
+                diagnostics::record(QStringLiteral("document-extractor-started"),
+                    {{QStringLiteral("purpose"), QString::fromLatin1(purpose)}, {QStringLiteral("starts"), qint64(count)}});
+            }
+        }
         const auto deadline = std::chrono::steady_clock::now() + time;
         extractproto::ResponseHeader header;
         header.magic = 0;
@@ -206,13 +221,20 @@ struct DocExtractor::Process {
     }
 };
 
-DocExtractor::DocExtractor(int maxProcesses, Priority priority, std::uint64_t alone)
+DocExtractor::DocExtractor(int maxProcesses, Priority priority, std::uint64_t alone, std::wstring program)
     : m_max(std::max(1, maxProcesses))
     , m_priority(priority)
     , m_codePage(ContentScanner::legacyCodePage())
     , m_alone(alone)
+    , m_program(std::move(program))
 {
     m_reaper = std::jthread([this](std::stop_token stop) { reap(stop); });
+}
+
+DocExtractor::StartFailure DocExtractor::lastStartFailure() const
+{
+    std::lock_guard lock(m_mutex);
+    return m_lastStartFailure;
 }
 
 DocExtractor::~DocExtractor()
@@ -240,8 +262,32 @@ std::wstring DocExtractor::programPath()
     return path + L"WinShunExtract.exe";
 }
 
-std::unique_ptr<DocExtractor::Process> DocExtractor::start()
+std::unique_ptr<DocExtractor::Process> DocExtractor::start(StartFailure& failure)
 {
+    failure = {};
+    const std::wstring program = m_program.empty() ? programPath() : m_program;
+    const auto recordFailure = [&](const char* step, DWORD err, bool checkMissing = false) -> std::unique_ptr<Process> {
+        bool missing = false;
+        if (checkMissing) {
+            if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
+                missing = true;
+            } else {
+                const DWORD attrs = ::GetFileAttributesW(program.c_str());
+                const DWORD probeErr = attrs == INVALID_FILE_ATTRIBUTES ? ::GetLastError() : 0;
+                missing = attrs == INVALID_FILE_ATTRIBUTES
+                    && (probeErr == ERROR_FILE_NOT_FOUND || probeErr == ERROR_PATH_NOT_FOUND);
+            }
+        }
+        failure = {step, static_cast<std::uint32_t>(err), missing};
+        qWarning("WinShun: document reader (WinShunExtract.exe) did not start (%s, error %lu%s)", step,
+            static_cast<unsigned long>(err), missing ? ", missing" : "");
+        diagnostics::record(QStringLiteral("document-extractor-start-failed"),
+            {{QStringLiteral("step"), QString::fromLatin1(step)},
+                {QStringLiteral("error"), static_cast<qint64>(err)},
+                {QStringLiteral("missing"), missing}});
+        return nullptr;
+    };
+
     static std::atomic<unsigned> counter {0};
     wchar_t name[96];
     std::swprintf(name, std::size(name), L"\\\\.\\pipe\\WinShun.extract.%lu.%u.%llu", ::GetCurrentProcessId(),
@@ -251,15 +297,21 @@ std::unique_ptr<DocExtractor::Process> DocExtractor::start()
         PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 64 * 1024, 64 * 1024, 0,
         nullptr));
     if (!p->pipe.valid())
-        return nullptr;
+        return recordFailure("CreateNamedPipeW", ::GetLastError());
     SECURITY_ATTRIBUTES inheritable {sizeof inheritable, nullptr, TRUE};
-    const win32::UniqueHandle client(
+    win32::UniqueHandle client(
         ::CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, &inheritable, OPEN_EXISTING, 0, nullptr));
+    if (!client.valid())
+        return recordFailure("CreateFileW", ::GetLastError());
     p->event.reset(::CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    if (!p->event.valid())
+        return recordFailure("CreateEventW", ::GetLastError());
     const win32::UniqueHandle token = restrictedToken();
+    if (!token.valid())
+        return recordFailure("restrictedToken", ::GetLastError());
     p->job = sandboxJob();
-    if (!client.valid() || !p->event.valid() || !token.valid() || !p->job.valid())
-        return nullptr;
+    if (!p->job.valid())
+        return recordFailure("sandboxJob", ::GetLastError());
 
     // Only the pipe is inherited; and mitigations no document reader needs
     // to be without (it generates no code, loads nothing from the network).
@@ -268,7 +320,7 @@ std::unique_ptr<DocExtractor::Process> DocExtractor::start()
     std::vector<char> attributes(size);
     auto* list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
     if (!::InitializeProcThreadAttributeList(list, 2, 0, &size))
-        return nullptr;
+        return recordFailure("InitializeProcThreadAttributeList", ::GetLastError());
     HANDLE inherited = client.get();
     DWORD64 mitigations[2] = {PROCESS_CREATION_MITIGATION_POLICY_HEAP_TERMINATE_ALWAYS_ON
             | PROCESS_CREATION_MITIGATION_POLICY_BOTTOM_UP_ASLR_ALWAYS_ON
@@ -282,12 +334,14 @@ std::unique_ptr<DocExtractor::Process> DocExtractor::start()
                             list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &inherited, sizeof inherited, nullptr, nullptr)
         && ::UpdateProcThreadAttribute(
             list, 0, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, mitigations, sizeof mitigations, nullptr, nullptr);
+    const DWORD listError = listed ? 0 : ::GetLastError();
     STARTUPINFOEXW startup {};
     startup.StartupInfo.cb = sizeof startup;
+    startup.StartupInfo.dwFlags = STARTF_FORCEOFFFEEDBACK; // no app-starting cursor for a windowless reader
     startup.lpAttributeList = list;
 
-    const std::wstring program = programPath();
-    const std::wstring folder = program.substr(0, program.find_last_of(L'\\'));
+    const std::size_t slash = program.find_last_of(L"\\/");
+    const std::wstring folder = slash == std::wstring::npos ? std::wstring() : program.substr(0, slash);
     wchar_t handle[32];
     std::swprintf(handle, std::size(handle), L"%llx",
         static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(client.get())));
@@ -295,16 +349,23 @@ std::unique_ptr<DocExtractor::Process> DocExtractor::start()
     PROCESS_INFORMATION info {};
     const BOOL created = listed
         && ::CreateProcessAsUserW(token.get(), program.c_str(), commandLine.data(), nullptr, nullptr, TRUE,
-            CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, folder.c_str(),
-            &startup.StartupInfo, &info);
+            CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+            folder.empty() ? nullptr : folder.c_str(), &startup.StartupInfo, &info);
+    const DWORD createError = created ? 0 : ::GetLastError();
     ::DeleteProcThreadAttributeList(list);
+    if (!listed)
+        return recordFailure("UpdateProcThreadAttribute", listError);
     if (!created)
-        return nullptr;
+        return recordFailure("CreateProcessAsUserW", createError, true);
+    // Only the child may keep this end. If it exits before Ready, the
+    // reader must see the broken pipe immediately, not wait ten seconds.
+    client.reset();
     p->process.reset(info.hProcess);
     const win32::UniqueHandle thread(info.hThread);
     if (!::AssignProcessToJobObject(p->job.get(), info.hProcess)) {
+        const DWORD err = ::GetLastError();
         ::TerminateProcess(info.hProcess, 1);
-        return nullptr;
+        return recordFailure("AssignProcessToJobObject", err);
     }
     // A lower processor priority only. Background mode (disk and memory
     // priority very low too) made no difference to documents read alone, but
@@ -319,8 +380,13 @@ std::unique_ptr<DocExtractor::Process> DocExtractor::start()
     if (transfer(false, p->pipe.get(), p->event.get(), &ready, sizeof ready, std::chrono::steady_clock::now() + kStartWait,
             {})
             != Io::Done
-        || ready.magic != extractproto::kReadyMagic)
-        return nullptr;
+        || ready.magic != extractproto::kReadyMagic) {
+        DWORD exitCode = STILL_ACTIVE;
+        ::WaitForSingleObject(p->process.get(), 100);
+        ::GetExitCodeProcess(p->process.get(), &exitCode);
+        const DWORD err = exitCode != STILL_ACTIVE && exitCode != 0 ? exitCode : 0;
+        return recordFailure("Ready", err);
+    }
     return p;
 }
 
@@ -338,12 +404,16 @@ std::unique_ptr<DocExtractor::Process> DocExtractor::acquire(const std::function
                 return nullptr;
             ++m_running;
             lock.unlock();
-            auto p = start();
+            StartFailure failure;
+            auto p = start(failure);
             lock.lock();
             if (!p) {
                 --m_running;
+                m_lastStartFailure = failure;
                 m_retryStartAt = std::chrono::steady_clock::now() + kRetryStart;
                 m_cv.notify_all();
+            } else {
+                m_lastStartFailure = {};
             }
             return p;
         }
@@ -775,39 +845,50 @@ DocExtractor::TableResult DocExtractor::extractTableFile(
 
 DocExtractor::Result DocExtractor::extract(HANDLE file, std::uint64_t size, const std::function<bool()>& cancelled)
 {
-    Result result;
-    // A large one waits for the one being read, before it takes a process.
-    const bool alone = m_alone > 0 && size >= m_alone;
-    if (alone && !takeAlone(cancelled)) {
-        result.retry = true;
-        return result;
-    }
-    const struct Alone {
+    struct Alone {
         DocExtractor* extractor;
-        bool on;
+        bool on = false;
         ~Alone()
         {
             if (on)
                 extractor->releaseAlone();
         }
-    } aloneTaken {this, alone};
-    std::string payload;
-    extractproto::Status status = extractproto::Status::Failed;
-    // A large one's process is ended: it would keep much of what it took
-    // (179 MB after a 46 MB PDF) while it reads the next ones. A fresh one
-    // is quick: a small document read in a process of its own took 29 ms at
-    // the median.
-    if (!ask(file, size, extractproto::kRequestMagic, kMaxText, kMaxPayload, alone, cancelled, status, payload, result.retry))
+    } alone {this};
+    const auto read = [&](std::size_t limit, bool large) {
+        Result result;
+        // Wait before acquiring a process. End it after a large read so its
+        // private memory isn't kept for the next file.
+        if (large) {
+            if ((cancelled && cancelled()) || (!alone.on && !takeAlone(cancelled))) {
+                result.retry = true;
+                return result;
+            }
+            alone.on = true;
+        }
+        std::string payload;
+        if (!ask(file, size, extractproto::kRequestMagic, limit, limit + kMaxMetadata, large, cancelled,
+                result.status, payload, result.retry))
+            return result;
+        if (result.status == extractproto::Status::Ok) {
+            if (auto text = doctext::deserialize(payload, limit))
+                result.text = std::move(*text);
+            else
+                result.status = extractproto::Status::Failed;
+        }
         return result;
-    result.status = status;
-    if (status == extractproto::Status::Ok) {
-        auto text = doctext::deserialize(payload, kMaxText);
-        if (text)
-            result.text = std::move(*text);
-        else
-            result.status = extractproto::Status::Failed;
-    }
-    return result;
+    };
+
+    Result first = read(kMaxText, m_alone > 0 && size >= m_alone);
+    if (!first.text.truncated || first.text.sheets.empty())
+        return first;
+
+    // The file may be tiny on disk. Only a truncated workbook needs a
+    // second pass, even for handle-only requests (e.g. a network share).
+    // Keep the marked prefix if the larger read runs out of time or memory.
+    Result more = read(kMaxWorkbookText, true);
+    if (more.retry || more.status == extractproto::Status::Ok)
+        return more;
+    return first;
 }
 
 } // namespace ws

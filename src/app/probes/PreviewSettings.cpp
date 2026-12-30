@@ -20,7 +20,11 @@
 #include "App.h"
 #include "Clipboard.h"
 #include "ClipboardDisplay.h"
+#include "DisplayRows.h"
 #include "DiagnosticLog.h"
+#include "DialogBar.h"
+#include "platform/DialogJump.h"
+#include "SearchEngine.h"
 #include "AppCatalog.h"
 #include "UserAppsSettings.h"
 #include "IndexService.h"
@@ -796,10 +800,11 @@ bool checkSettingsSearch(QQuickWindow* window, QQuickItem* input, QObject* setti
         int page;
         int tab;
     };
-    // Words in the language the window is in (--english, --russian): a word typed in another
+    // Words in the language the window is in (--english, --russian, --traditional): a word typed in another
     // one finds nothing. A probe of Chinese words only is left out in the others (no word).
     const QString language = previewLanguage(args);
     const bool chinese = language == u"zh";
+    const bool traditional = language == u"zh_TW";
     const bool english = language == u"en";
     // The English keywords of 命令行 and 终端 keep the Chinese words, typed by those who read
     // Chinese with the window in English; the Russian ones do not.
@@ -817,6 +822,7 @@ bool checkSettingsSearch(QQuickWindow* window, QQuickItem* input, QObject* setti
     const int syntaxTab = window->property("keysSyntaxTab").toInt();
     const Probe probes[] = {
         {u"Русский"_s, window->property("appearancePage").toInt(), 0},
+        {u"繁體中文"_s, window->property("appearancePage").toInt(), 0},
         {quickPasteProbe, window->property("clipboardPage").toInt(), 1},
         // 快捷键 › 搜索语法 (GitHub #516): by its name, and by what one of its rows does
         {QCoreApplication::translate("SettingsWindow", "搜索语法"), syntaxPage, syntaxTab},
@@ -829,6 +835,7 @@ bool checkSettingsSearch(QQuickWindow* window, QQuickItem* input, QObject* setti
         // Shown as 内置功能 cards too, the rows of their own page first (open_settings searches them by title).
         {QCoreApplication::translate("SettingsWindow", "在空白处弹出文件夹快捷菜单"), integrationPage, 2}, // 文件夹菜单
         {QCoreApplication::translate("SettingsWindow", "菜单里列出的内容"), integrationPage, 2},
+        {chinese ? u"快速启动"_s : traditional ? u"快速啟動"_s : english ? u"quick launch"_s : u"быстрый запуск"_s, integrationPage, 2},
         {QCoreApplication::translate("SettingsWindow", "收藏夹里显示的类型"), integrationPage, 2},
         {QCoreApplication::translate("SettingsWindow", "收藏夹显示方式"), integrationPage, 2},
         {QCoreApplication::translate("SettingsWindow", "文件夹的子列也列出文件"), integrationPage, 2}, // GitHub #384
@@ -836,14 +843,18 @@ bool checkSettingsSearch(QQuickWindow* window, QQuickItem* input, QObject* setti
         {QCoreApplication::translate("SettingsWindow", "在 Directory Opus 里直接打字搜索"), integrationPage, 1},
         {QCoreApplication::translate("SettingsWindow", "在 Arke 里直接打字搜索"), integrationPage, 1},
         {QCoreApplication::translate("SettingsWindow", "结果行按钮"), resultsPage, 1}, // its keys, with their icons
+        {chinese ? u"只搜应用"_s : traditional ? u"只搜尋應用程式"_s : english ? u"apps only"_s : u"только приложения"_s,
+            resultsPage, 1}, // the optional Apps tab (#909)
         // Apart from 自动检查更新 since 0.56.0; "自动更新" finds both.
         {QCoreApplication::translate("SettingsWindow", "自动更新插件"), window->property("generalPage").toInt(), 0},
+        {chinese ? u"静默启动"_s : traditional ? u"靜默啟動"_s : english ? u"silent startup"_s : u"тихий запуск"_s,
+            window->property("generalPage").toInt(), 0},
         {u"AI"_s, aiPage, 0},
-        {keepsChinese ? u"命令行"_s : QString(), aiPage, 0},
+        {keepsChinese ? u"命令行"_s : traditional ? u"命令列"_s : QString(), aiPage, 0},
         {u"ws"_s, aiPage, 0}, // the word itself before the WSL folders it starts (Russian: "Команда ws")
         {u"command line"_s, aiPage, 0},
         // A setting titled with the word comes first: 在终端中打开 (GitHub #386), above the AI page's keyword.
-        {keepsChinese ? u"终端"_s : QString(), resultsPage, 2},
+        {keepsChinese ? u"终端"_s : traditional ? u"終端機"_s : QString(), resultsPage, 2},
         {english ? u"terminal"_s : QCoreApplication::translate("SettingsWindow", "在终端中打开"), resultsPage, 2},
         // "Favorites" also matches the opening-menu option; use this page's exact setting title.
         {QCoreApplication::translate("FavoritesSection", "拖文件时按 ` 键或点中键，弹出收藏圆盘"), favoritesPage, 0},
@@ -857,7 +868,7 @@ bool checkSettingsSearch(QQuickWindow* window, QQuickItem* input, QObject* setti
         {QCoreApplication::translate("SettingsWindow", "显示文件大小"), resultsPage, 1},
         {QCoreApplication::translate("SettingsWindow", "选中收藏文件夹时按 Tab"), resultsPage, 1},
         {QCoreApplication::translate("SettingsWindow", "收藏图标最多显示行数"), resultsPage, 1}, // feedback 2026-11-28
-        {QCoreApplication::translate("SettingsWindow", "每次打开时清空搜索"), resultsPage, 2},
+        {QCoreApplication::translate("SettingsWindow", "重新打开时清空搜索"), resultsPage, 2},
         // "File types" also matches preferred types in English; its visible prefix is unambiguous.
         {chinese ? u"文件类型"_s : u":folder"_s, resultsPage, 3},
     };
@@ -933,6 +944,55 @@ bool checkSettingsSearch(QQuickWindow* window, QQuickItem* input, QObject* setti
 
 } // namespace
 
+struct DialogJumpProbe {
+    static bool check(QQmlEngine* engine, QQuickWindow* dialog, const QDir& out)
+    {
+        // Exercise replacement and release without taking any real system
+        // shortcut. The preview window stands in for the followed dialog.
+        QStringList changes;
+        DialogJump::Callbacks callbacks;
+        callbacks.setHotkey = [&](const QString& keys) { changes.append(keys); return true; };
+        {
+            DialogJump jump(std::move(callbacks));
+            jump.setHotkey(u"Ctrl+G"_s);
+            if (jump.registered())
+                return false;
+            const auto hwnd = reinterpret_cast<HWND>(dialog->winId());
+            jump.setDialog(hwnd, false);
+            jump.setHotkey(u"Ctrl+Q"_s);
+            jump.setHotkey(u"Ctrl+Q"_s);
+            jump.setHotkey({}); // clipboard takes the keys
+            jump.setHotkey(u"Ctrl+Q"_s);
+            jump.setDialog(nullptr, false);
+        }
+        if (changes != QStringList {u"Ctrl+G"_s, {}, u"Ctrl+Q"_s, {}, u"Ctrl+Q"_s, {}})
+            return false;
+
+        QTemporaryDir dir;
+        if (!dir.isValid())
+            return false;
+        IndexService index(dir.path(), {});
+        SearchEngine search(&index);
+        DialogBar bar(&search, nullptr, nullptr, {});
+        bar.m_explorer = {u"C:\\Documents\\Project files"_s};
+        bar.setJumpHotkey(u"Ctrl+Q"_s);
+        QQmlComponent component(engine, u"WinShun"_s, u"DialogBarWindow"_s);
+        std::unique_ptr<QObject> object(component.createWithInitialProperties({{u"bar"_s, QVariant::fromValue(&bar)}}));
+        auto* window = qobject_cast<QQuickWindow*>(object.get());
+        if (!window)
+            return false;
+        bar.setWindow(window);
+        window->resize(760, bar.barHeight());
+        showOffScreen(window);
+        settle(window);
+        if (!saveGrab(window, out.filePath(u"bar.png"_s)))
+            return false;
+        window->setWidth(480);
+        settle(window);
+        return saveGrab(window, out.filePath(u"bar-narrow.png"_s));
+    }
+};
+
 int runSettings(const QStringList& args)
 {
     const QDir out(valueAfter(args, kSettingsFlag));
@@ -973,13 +1033,13 @@ int runSettings(const QStringList& args)
     SystemTheme::setUiSize(settings.uiSize);
     settings.mcp = true;
     settings.mcpPlugins = true;
-    if (args.contains(u"--russian"_s) || args.contains(u"--english"_s))
-        settings.language = uiLanguage::code(QLocale().language());
+    if (args.contains(u"--russian"_s) || args.contains(u"--english"_s) || args.contains(u"--traditional"_s))
+        settings.language = uiLanguage::code(QLocale());
     settings.taskbarSearchBox = true; // its style row
     settings.pasteFileEnabled = true; // its card's two ways in
     settings.dialogBar = true; // the rows they keep away when off, whatever the defaults
     settings.folderMenu = u"auto"_s;
-    settings.favoriteTiles = true; // 收藏图标最多显示行数 shows only for the icons
+    settings.favoriteStyle = u"tiles"_s; // 收藏图标最多显示行数 shows only for the icons
     settings.homeAppsHidden = {uR"(C:\Windows\System32\cmd.exe)"_s, uR"(C:\Windows\regedit.exe)"_s}; // the row that restores them shows
     settings.pluginBuiltinsExpanded = args.contains(u"--builtins"_s); // 内置功能's cards on show
     const QString shareOnline = u"\\\\192.168.1.10\\资料"_s;
@@ -996,7 +1056,10 @@ int runSettings(const QStringList& args)
         settings.shares.append({u"\\\\nas\\video"_s, {}});
         settings.excludedPaths.append(u"\\\\nas\\video"_s);
     }
-    settings.hotkey = u"Alt+Space"_s;
+    // --launcher-hotkey Win+Shift+F23: the dedicated key in the recorder and shortcut list.
+    settings.hotkey = valueAfter(args, u"--launcher-hotkey", u"Alt+Space"_s);
+    // --folder-menu-hotkey Ctrl+Alt+Shift+F12: the assigned key on the Shortcuts page and in the folder menu recorder.
+    settings.folderMenuHotkey = valueAfter(args, u"--folder-menu-hotkey");
     settings.doubleCtrlExcludedApps = {u"TheFinals.exe"_s};
     settings.clipboardHotkey = u"Win+Alt+V"_s;
     if (args.contains(u"--clipboard-disabled"_s))
@@ -1029,6 +1092,20 @@ int runSettings(const QStringList& args)
     if (args.contains(u"--double-tap-note"_s))
         editor->setDoubleTapNote(App::tr("任务管理器、注册表编辑器这类管理员窗口在前面时，Windows 不让普通程序听到按键：%1组合键在那些窗口里照常能用。")
                                      .arg(App::tr("还没装索引服务，装上就好。")));
+    // --service-missing: 索引服务 as when WinShunService.exe was quarantined or
+    // deleted from an all-users install (GitHub #860).
+    if (args.contains(u"--service-missing"_s)) {
+        SettingsEditor::IndexAccessState s;
+        s.effective = u"walk"_s;
+        s.status = App::tr("现在：%1").arg(App::tr("缺少 WinShunService.exe（可能被安全软件误报隔离），现在按文件夹遍历整个磁盘。"));
+        s.administrator = true;
+        s.serviceInstalled = true;
+        s.serviceShipped = false;
+        s.serviceState = u"stopped"_s;
+        s.serviceInstallable = true;
+        s.serviceBinaryMissing = true;
+        editor->setIndexAccessState(s);
+    }
     // --ocr-missing: 增强文字识别 and its models as on a computer without
     // them, whatever this one has (their 下载并安装, 从本地安装 and
     // 复制下载地址, GitHub #595): an empty components folder beside the
@@ -1109,6 +1186,10 @@ int runSettings(const QStringList& args)
     indexState.folder = u"C:\\Users\\me\\AppData\\Local\\WinShun"_s;
     indexState.size = u"112 MB"_s;
     editor->setIndexFolderState(indexState);
+    editor->setProperty("pluginFolder", u"C:\\Users\\me\\AppData\\Local\\WinShun\\plugins"_s);
+    // --plugin-move: the relocation confirmation at minimum window width, no disk changes.
+    if (args.contains(u"--plugin-move"_s))
+        editor->setProperty("pluginTarget", u"D:\\Apps and data\\WinShun\\plugins"_s);
     editor->setContentIndexStatus(u"已收录 337,215 个文件，其中 5,815 个文档"_s);
     // The 运行状况 page (settings page 10): made-up current readings, indexing content or (--health-idle) at rest;
     // --health-memory-load <percent>: Windows' memory that much in use (IdleTrim::kShortOfMemoryLoad and up: the
@@ -1133,8 +1214,7 @@ int runSettings(const QStringList& args)
     { // 打开时显示's list, as Clipboard::openTabChoices gives it with two groups of the user's
         QVariantList tabs;
         for (const auto& [value, text] : std::initializer_list<std::pair<QString, QString>> {{u"all"_s, u"全部"_s},
-                 {u"last"_s, u"上次看的"_s}, {u"text"_s, u"文本"_s}, {u"links"_s, u"链接"_s}, {u"images"_s, u"图片"_s},
-                 {u"files"_s, u"文件"_s}, {u"pinned"_s, u"固定"_s}, {u"group:2"_s, u"常用回复"_s}, {u"group:3"_s, u"地址"_s}})
+                 {u"last"_s, u"上次看的"_s}, {u"pinned"_s, u"固定"_s}, {u"group:2"_s, u"常用回复"_s}, {u"group:3"_s, u"地址"_s}})
             tabs.append(QVariantMap {{u"value"_s, value}, {u"text"_s, text}});
         editor->setClipboardOpenTabs(tabs);
     }
@@ -1225,6 +1305,81 @@ int runSettings(const QStringList& args)
     QMetaObject::invokeMethod(window, "loadAllPages");
     settle(window);
 
+    if (args.contains(u"--dialog-jump-recorder"_s)) {
+        QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, window->property("integrationPage")), Q_ARG(QVariant, 3));
+        settle(window);
+        auto* recorder = visualNamed(window->contentItem(), u"dialogJumpRecorder"_s);
+        if (!recorder || !recorder->isVisible() || !saveGrab(window, out.filePath(u"jump.png"_s)))
+            return finish(window, false);
+        // A chord held by another program. Do not probe the user's real shortcuts.
+        editor->setHotkeyProbe([](unsigned, unsigned vk) { return vk != 'W'; });
+        const auto press = [&](int key, Qt::KeyboardModifiers mods) {
+            recorder->forceActiveFocus();
+            QKeyEvent down(QEvent::KeyPress, key, mods);
+            QKeyEvent up(QEvent::KeyRelease, key, mods);
+            QCoreApplication::sendEvent(window, &down);
+            QCoreApplication::sendEvent(window, &up);
+            settle(window);
+            return !editor->recordingHotkey();
+        };
+        const auto shows = [&](QStringView keys) {
+            return editor->dialogJumpHotkey() == keys && recorder->property("hotkey").toString() == keys;
+        };
+        bool ok = shows(u"Ctrl+G") && press(Qt::Key_Q, Qt::ControlModifier) && shows(u"Ctrl+Q")
+            && press(Qt::Key_Escape, Qt::NoModifier) && shows(u"Ctrl+Q")
+            && press(Qt::Key_W, Qt::ControlModifier) && !editor->dialogJumpHotkeyError().isEmpty() && shows(u"Ctrl+Q")
+            && saveGrab(window, out.filePath(u"jump-conflict.png"_s));
+        editor->setDialogJump(false);
+        ok = ok && !recorder->isVisible();
+        editor->setDialogJump(true);
+        ok = ok && recorder->isVisible() && shows(u"Ctrl+Q") && press(Qt::Key_Backspace, Qt::NoModifier)
+            && shows(u"Ctrl+G") && editor->dialogJumpHotkeyError().isEmpty();
+        ok = ok && DialogJumpProbe::check(&engine, window, out);
+        if (!ok)
+            qWarning("dialog jump: recording, conflict, toggle or reset failed");
+        return finish(window, ok);
+    }
+    if (args.contains(u"--entry-recorder"_s)) {
+        QString recorded;
+        const auto connection = QObject::connect(editor, &SettingsEditor::clipboardEntryHotkeyRequested, window,
+            [&](qint64 id, const QString& keys) { if (id == 47) recorded = keys; });
+        QMetaObject::invokeMethod(window, "showClipboardEntryHotkey", Q_ARG(QVariant, 47));
+        settle(window);
+        const auto checkRecorder = [&](const auto& self, QQuickItem* item, bool recording) -> bool {
+            if (!item->isVisible())
+                return false;
+            if (item->objectName() == u"entryHotkeyRecorder"
+                && (recording ? item->property("recording").toBool() : item->property("hotkey").toString() == u"P")) {
+                const auto box = item->mapRectToScene(item->boundingRect());
+                return box.bottom() <= window->height() && box.top() >= 0 && box.right() <= window->width();
+            }
+            for (auto* child : item->childItems()) {
+                if (self(self, child, recording))
+                    return true;
+            }
+            return false;
+        };
+        if (!checkRecorder(checkRecorder, window->contentItem(), true))
+            qWarning("preview: the recorder opened outside the visible window");
+        bool saved = saveGrab(window, out.filePath(u"entry-recording.png"_s));
+        QKeyEvent down(QEvent::KeyPress, Qt::Key_P, Qt::NoModifier, u"p"_s);
+        QKeyEvent up(QEvent::KeyRelease, Qt::Key_P, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &down);
+        QCoreApplication::sendEvent(window, &up);
+        QObject::disconnect(connection);
+        if (recorded != u"P" || editor->recordingHotkey())
+            qWarning("preview: the entry recorder did not accept P");
+        auto rows = editor->clipboardEntryHotkeys();
+        auto row = rows.last().toMap();
+        row.insert(u"hotkey"_s, recorded);
+        row.insert(u"local"_s, true);
+        rows.last() = row;
+        editor->setClipboardEntryHotkeys(rows);
+        settle(window);
+        if (!checkRecorder(checkRecorder, window->contentItem(), false))
+            qWarning("preview: the recorded letter moved outside the visible window");
+        return finish(window, saved && saveGrab(window, out.filePath(u"entry-recorded.png"_s)));
+    }
     if (args.contains(u"--navigation-settings"_s))
         return finish(window, checkNavigationSettings(window, editor, out));
     if (args.contains(u"--plugin-offline-gallery"_s))
@@ -1293,6 +1448,40 @@ int runSettings(const QStringList& args)
         return finish(window, previewWebForms(window, editor, out, tree));
     }
 
+    if (args.contains(u"--content-formats"_s)) {
+        // #916: turning off the built-in set still leaves explicitly listed
+        // documents subject to the document size limit.
+        QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, QVariant(u"scope"_s)), Q_ARG(QVariant, QVariant(4)));
+        settle(window);
+        auto* limit = visualNamed(window->contentItem(), u"documentSizeRow"_s);
+        if (!limit || !limit->isVisible())
+            return finish(window, false);
+        editor->setContentDocuments(false);
+        settle(window);
+        bool ok = !limit->isVisible() && editor->addContentExtensions(u"*.DOCX, xlsx, pptx"_s);
+        settle(window);
+        Settings saved;
+        saved.load();
+        if (saved.contentDocuments || !saved.contentExtensions.contains(u"docx"_s)
+            || !limit->isVisible() || !limit->property("description").toString().contains(u".docx")) {
+            qWarning("content formats: document size limit missing or wrong for explicitly selected formats");
+            ok = false;
+        }
+        window->setHeight(qCeil(flick->property("contentHeight").toReal() + flick->property("y").toReal()));
+        settle(window);
+        ok = saveGrab(window, out.filePath(u"formats.png"_s)) && ok;
+        window->resize(window->minimumWidth(), window->minimumHeight());
+        settle(window);
+        auto* folders = visualNamed(window->contentItem(), u"contentFoldersRow"_s);
+        if (!folders)
+            return finish(window, false);
+        flick->setProperty("contentY", folders->mapToItem(qobject_cast<QQuickItem*>(flick), {0, folders->height()}).y());
+        settle(window);
+        ok = saveGrab(window, out.filePath(u"formats-narrow.png"_s)) && ok;
+        editor->setContentDocuments(true);
+        settle(window);
+        return finish(window, saveGrab(window, out.filePath(u"formats-all.png"_s)) && ok);
+    }
     if (args.contains(u"--wsl-folders"_s)) {
         bool saved = true;
         const auto check = [](bool condition, const char* message) {
@@ -1461,17 +1650,22 @@ int runSettings(const QStringList& args)
         unlimited.maxItems = 0;
         unlimited.maxDays = 0;
         store.setLimits(unlimited, now);
+        // Build the long history in one batch. Adding 60,000 entries to
+        // the front one at a time made setup dominate the actual probe.
+        std::vector<ClipImportItem> history(entries);
         for (int i = 0; i < entries; ++i) {
-            ClipCapture clip;
+            auto& clip = history[static_cast<std::size_t>(i)];
             clip.text = u"display rows entry %1"_s.arg(i);
             clip.source = u"Display probe"_s;
-            store.add(clip, now - (entries - i) * 1000LL);
+            clip.created = clip.used = now - (entries - i) * 1000LL;
         }
+        check(store.importClips(std::move(history), u"Display probe"_s).added == entries, u"fixture imported"_s);
         store.flush();
         ClipboardWatcher watcher({}, {});
         Clipboard clipboard(&store, &watcher);
         clipboard.setQuery(QString());
         check(clipboard.items()->count() == entries, u"%1 entries listed"_s.arg(clipboard.items()->count()));
+        check(DisplayRows().roleNames() == clipboard.items()->roleNames(), u"both processes expose the same row roles"_s);
         Placement placement(clipProfile.filePath(u"placement.ini"_s), u"Clipboard"_s);
         ClipboardDisplay display(&clipboard, window, &placement, true);
         display.start();
@@ -1506,6 +1700,9 @@ int runSettings(const QStringList& args)
         display.event(u"probeShowRow"_s, {entries - 1});
         check(told(u"clipboard-display-rows-wanted: "_s, 3000), u"rows it does not hold are asked for"_s);
         check(told(u"holds-last=1"_s, 3000), u"the rows at the end came"_s);
+        display.event(u"probeShowRow"_s, {entries - 1});
+        check(told(u"clipboard-display-delegate: %1 ready"_s.arg(entries - 1), 3000),
+            u"the last row has a live delegate with the right id and accessible text"_s);
         // A new copy: the list starts over, one longer.
         ClipCapture more;
         more.text = u"display rows entry, new"_s;
@@ -1519,6 +1716,10 @@ int runSettings(const QStringList& args)
         const int found = clipboard.items()->count();
         check(found > 0 && found < entries && told(u"clipboard-display-rows: count=%1 "_s.arg(found), 3000),
             u"a search lists the %1 found"_s.arg(found));
+        clipboard.trigger(0, Clipboard::EditText);
+        check(told(u"clipboard-display-edit: first row"_s, 3000), u"the text edit request reached the display"_s);
+        check(!output.contains(u"Cannot create delegate") && !output.contains(u"no signal of the target matches"),
+            u"the display created the rows and connected the panel signals"_s);
         say(output);
         DWORD cloaked = 0;
         check(!display.handle() || (::DwmGetWindowAttribute(display.handle(), DWMWA_CLOAKED, &cloaked, sizeof cloaked) == S_OK && cloaked != 0),

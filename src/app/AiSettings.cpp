@@ -277,6 +277,7 @@ std::vector<Entry> buildCatalog()
                 {u"onecommander"_s, u"OneCommander"_s, "OneCommander"},
                 {u"arke"_s, u"Arke, an open-source file manager"_s, "Arke"},
                 {u"rustyfiles"_s, u"Rustyfiles, an open-source file manager"_s, "Rustyfiles"},
+                {u"tessoa"_s, u"Tessoa, a file manager with file application API 1 or later"_s, "Tessoa"},
                 {u"custom"_s, u"a program with the user's own command lines"_s, QT_TRANSLATE_NOOP("AiSettings", "其他（自定义）")}}));
         e.check = [](const State& s, const QString& value, const Env& env) -> QString {
             if (value == u"custom" && s.settings.fileManagerOpenCommand.isEmpty())
@@ -292,6 +293,9 @@ std::vector<Entry> buildCatalog()
     add(readOnlyText({"Launcher/FileManagerRevealCommand", QT_TRANSLATE_NOOP("AiSettings", "其他文件管理器：显示所在位置的命令"), "files_and_dialogs", 1,
                          "The command line that shows a file selected in its folder with the 'custom' file manager. AI can read it and not change it."},
         &Settings::fileManagerRevealCommand));
+    add(boolean({"Launcher/OpenInOriginTab", QT_TRANSLATE_NOOP("AiSettings", "从文件管理器呼出时在原标签页打开"), "files_and_dialogs", 1,
+                    "When WinShun is opened by shortcut or double-tap from a file manager window, opening a folder or revealing a single item (Ctrl+Enter) navigates that window's current tab in place instead of opening in the default file manager."},
+        &Settings::openInOriginTab));
     add(boolean({"Launcher/ExplorerMenu", QT_TRANSLATE_NOOP("AiSettings", "资源管理器右键“用 Win顺 搜索此处”"), "files_and_dialogs", 1,
                     "Adds 用 Win顺 搜索此处 to the right-click menu of folders in File Explorer."},
         &Settings::explorerMenu));
@@ -458,8 +462,8 @@ std::vector<Entry> buildCatalog()
     add(hotkey({"Launcher/FolderMenuHotkey", QT_TRANSLATE_NOOP("AiSettings", "用快捷键弹出文件夹菜单"), "files_and_dialogs", 2,
                    "A shortcut that brings up the folder menu in whatever window is in front, like Ctrl+Alt+D. Empty: none."},
         &Settings::folderMenuHotkey));
-    add(boolean({"Launcher/DialogJump", QT_TRANSLATE_NOOP("AiSettings", "Ctrl+G 转到文件管理器的文件夹"), "files_and_dialogs", 3,
-                    "In an Open or Save dialog, Ctrl+G goes to the folder open in the file manager."},
+    add(boolean({"Launcher/DialogJump", QT_TRANSLATE_NOOP("AiSettings", "转到文件管理器的文件夹"), "files_and_dialogs", 3,
+                    "Use the dialog shortcut (Ctrl+G by default) to go to the folder open in the file manager."},
         &Settings::dialogJump));
     add(boolean({"Launcher/DialogBar", QT_TRANSLATE_NOOP("AiSettings", "对话框旁的搜索框"), "files_and_dialogs", 3,
                     "A search bar beside Open and Save dialogs."},
@@ -530,7 +534,7 @@ std::vector<Entry> buildCatalog()
     }
     {
         Entry& e = add(boolean({"Launcher/DialogAutoJump", QT_TRANSLATE_NOOP("AiSettings", "对话框自动转到文件管理器的文件夹"), "files_and_dialogs", 3,
-                                   "Open and Save dialogs go to the folder open in the file manager by themselves, without Ctrl+G."},
+                                   "Open and Save dialogs go to the folder open in the file manager by themselves, without a shortcut."},
             &Settings::dialogAutoJump));
         e.after = [](State& s) { s.settings.dialogAutoJumpAsked = true; }; // chosen here (a real change): not asked again under the bar
     }
@@ -541,7 +545,7 @@ std::vector<Entry> buildCatalog()
             {u"back"_s, u"when the user comes back to the dialog from the file manager"_s, QT_TRANSLATE_NOOP("AiSettings", "切回来时")}}));
     add(list({"Launcher/DialogBarExcludedApps", QT_TRANSLATE_NOOP("AiSettings", "在这些程序的对话框里停用"), "files_and_dialogs", 3,
                  "Program files (like notepad.exe) whose file dialogs are left alone: no search bar under them, and they do "
-                 "not go to a folder by themselves (Ctrl+G still works)."},
+                 "not go to a folder by themselves (the jump shortcut still works if enabled)."},
         &Settings::dialogBarExcludedApps, ListKind::Programs));
 
     // ---- 常规: 开机启动; 结果列表: 使用记录 ----
@@ -669,6 +673,7 @@ std::vector<Entry> buildCatalog()
         &Settings::language,
         {{u"system"_s, u"the language Windows is shown in"_s, QT_TRANSLATE_NOOP("AiSettings", "跟随系统")},
             {u"zh"_s, u"Simplified Chinese"_s, "简体中文"},
+            {u"zh_TW"_s, u"Traditional Chinese (Taiwan)"_s, "繁體中文"},
             {u"en"_s, u"English"_s, "English"},
             {u"ru"_s, u"Russian"_s, "Русский"}}));
 
@@ -790,9 +795,12 @@ std::vector<Entry> buildCatalog()
     add(boolean({"Results/FavoritesOnStart",QT_TRANSLATE_NOOP("AiSettings", "不输入时显示收藏"), "results", 1,
                     "Show favorites before typing. Turning this off keeps their names and keywords searchable."},
         &Settings::favoritesOnStart));
-    add(boolean({"Results/FavoriteTiles", QT_TRANSLATE_NOOP("AiSettings", "收藏显示为图标"), "results", 1,
-                    "With nothing typed, the favorites are a grid of icons with their names under them, over the recent items, instead of rows. Held a moment and dragged, a tile moves to another place in the favorites' order."},
-        &Settings::favoriteTiles));
+    add(choice({"Results/FavoriteStyle", QT_TRANSLATE_NOOP("AiSettings", "收藏的样式"), "results", 1,
+                   "How favorites appear before typing: list rows, icon tiles with names, or compact icon-only tiles whose names show on hover. Held a moment and dragged, a tile moves to another place in the favorites' order."},
+        &Settings::favoriteStyle,
+        {{u"list"_s, u"rows like the rest"_s, QT_TRANSLATE_NOOP("AiSettings", "列表")},
+            {u"tiles"_s, u"grid of icons with their names under them"_s, QT_TRANSLATE_NOOP("AiSettings", "图标")},
+            {u"icons"_s, u"compact grid of icons without permanent names; hover shows the name"_s, QT_TRANSLATE_NOOP("AiSettings", "仅图标")}}));
     add(integer({"Results/FavoriteTileLines", QT_TRANSLATE_NOOP("AiSettings", "收藏图标最多显示行数"), "results", 1,
                     "With the favorites as icons, how many lines of them show at once; the rest scroll by the wheel. Fewer where the screen has no room."},
         &Settings::favoriteTileLines, 1, 10));
@@ -928,9 +936,13 @@ std::vector<Entry> buildCatalog()
     add(boolean({"Launcher/SearchLogo", QT_TRANSLATE_NOOP("AiSettings", "搜索框显示 Logo"), "results", 2,
                     "The Logo at the left end of the search box, the clipboard's and the bar by file dialogs too. Off: plainer boxes; drag it by the small bar at its top, open the settings with Ctrl+, or the tray icon, and a pinned box shows a pin at its right end."},
         &Settings::searchLogo));
-    add(boolean({"Launcher/ClearOnOpen", QT_TRANSLATE_NOOP("AiSettings", "每次打开时清空搜索"), "results", 2,
-                    "Each time the search box opens nothing is typed and the scope is 全部, instead of keeping the last words selected."},
-        &Settings::clearOnOpen));
+    add(integer({"Launcher/ClearAfterMinutes", QT_TRANSLATE_NOOP("AiSettings", "重新打开时清空搜索"), "results", 2,
+                    "Minutes the search box stays closed before the next opening starts over with nothing typed and the scope set to 全部: "
+                    "-1 keeps the last words selected, 0 clears on every opening, and 1..1440 clears after being closed at least that many minutes. "
+                    "The settings window offers never, 1, 5, 10, 30 minutes and every opening."},
+        &Settings::clearAfterMinutes, 1, 1440,
+        QT_TRANSLATE_NOOP("AiSettings", "每次打开"), "every opening",
+        QT_TRANSLATE_NOOP("AiSettings", "不清空"), "never"));
     add(choice({"Launcher/OpenMode", QT_TRANSLATE_NOOP("AiSettings", "默认打开形态"), "results", 2,
                    "How the launcher opens by default: small search box, search panel, or full-screen search panel."},
         &Settings::openMode,
@@ -1007,10 +1019,10 @@ std::vector<Entry> buildCatalog()
                     "Searching inside files: the 内容 tab. Off: names only, and no file is read for its text. Turning it on lets the contents of files be searched (also by AI), so that asks the user."},
         &Settings::contentSearch));
     add(recording({"Content/Documents", QT_TRANSLATE_NOOP("AiSettings", "搜索文档"), "content", 4,
-                    "Content search also looks in Word, Excel, PowerPoint and PDF files. Turning it on makes their texts searchable, so that asks the user."},
+                    "Adds all supported document formats to content search and indexing. Extensions explicitly listed in Content/Extensions still apply when off. Turning it on makes document text searchable, so that asks the user."},
         &Settings::contentDocuments));
-    add(list({"Content/Extensions", QT_TRANSLATE_NOOP("AiSettings", "搜索这些类型的文本文件"), "content", 4,
-                 "Extensions (without dot, like txt) of the text files content search reads."},
+    add(list({"Content/Extensions", QT_TRANSLATE_NOOP("AiSettings", "搜索这些文件类型"), "content", 4,
+                 "Extensions to search and index, including individual document formats (e.g. txt, docx, xlsx). To select just some document formats, turn off Content/Documents."},
         &Settings::contentExtensions, ListKind::ContentExtensions));
     add(recording({"Content/IncludeSystemFolders", QT_TRANSLATE_NOOP("AiSettings", "也搜索系统和程序文件夹"), "content", 4,
                     "Content search also looks in system, program and tool folders (node_modules, .git…): slower and noisier. Turning it on asks the user."},
@@ -1680,8 +1692,8 @@ QString applyChange(const Entry& e, State& s, const Change& c, const Env& env)
     case Type::Choice: {
         if (!v.isString())
             return u"Must be one of: %1."_s.arg(allowedChoices(e));
-        const QString given = v.toString().trimmed().toLower();
-        const auto it = std::ranges::find_if(e.choices, [&](const Choice& ch) { return ch.value == given; });
+        const QString given = v.toString().trimmed();
+        const auto it = std::ranges::find_if(e.choices, [&](const Choice& ch) { return ch.value.compare(given, Qt::CaseInsensitive) == 0; });
         if (it == e.choices.end())
             return u"'%1' is not one of: %2."_s.arg(v.toString(), allowedChoices(e));
         if (e.check) {

@@ -15,6 +15,7 @@
 #include "ClipScrollBench.h"
 #include "ArchivePreviewProbe.h"
 #include "AudioPreviewProbe.h"
+#include "HexPreviewProbe.h"
 #include "ContentPaneProbe.h"
 #include "BackupFiles.h"
 #include "BackupSecrets.h"
@@ -46,6 +47,7 @@
 #include "FolderMenu.h"
 #include "Query.h"
 #include "Host.h"
+#include "Version.h"
 #include "PdfPreviewProbe.h"
 #include "Secrets.h"
 #include "platform/SiteIcons.h"
@@ -127,6 +129,142 @@ namespace {
 // apps: the tab last among the scopes and gone with the setting, the grid in
 // place of the rows, the strip's three choices, words typed matched as 全部
 // matches apps, the star, and the keys along the tiles.
+// --tray-app-row: 全部 search row for a tray-resident app with a hidden main
+// window (GitHub #859): single row with inline pill, New Instance button,
+// Enter/Shift+Enter footer hints and context menu; tray-only helper stays plain.
+bool checkTrayAppRow(QQmlEngine* qmlEngine, const QDir& output, int width)
+{
+    keepWindowsUnseen();
+    bool ok = true;
+    const auto check = [&](bool condition, const QString& reason) {
+        ok = condition && ok;
+        if (!condition)
+            qWarning().noquote() << u"tray app row: "_s + reason;
+    };
+    QTemporaryDir temporary;
+    IndexService::Options options;
+    options.content.enabled = false;
+    IndexService index(temporary.path(), options);
+    AppCatalog apps;
+    AppInfo wechat;
+    wechat.name = u"微信"_s;
+    wechat.id = u"Weixin"_s;
+    wechat.target = u"D:\\SoftInstall\\Weixin\\Weixin.exe"_s;
+    wechat.kind = AppKind::Desktop;
+    wechat.elevatable = true;
+    wechat.prepare();
+    AppInfo helper;
+    helper.name = u"Google Chrome"_s;
+    helper.id = u"Chrome"_s;
+    helper.target = u"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"_s;
+    helper.kind = AppKind::Desktop;
+    helper.elevatable = true;
+    helper.prepare();
+    apps.setApps(std::make_shared<const AppList>(AppList {wechat, helper}));
+    SystemCatalog places;
+    places.setPlaces(std::make_shared<const PlaceList>());
+    History history(temporary.filePath(u"history.tsv"_s));
+    Favorites favorites(temporary.filePath(u"favorites.json"_s));
+    SearchEngine search(&index, &apps, &places);
+    const QString stateFile = temporary.filePath(u"state.ini"_s);
+    Launcher launcher(&index, &apps, &places, &search, &history);
+    launcher.setFavorites(&favorites);
+    launcher.setSwitches(nullptr, stateFile);
+    launcher.setSearchWindows(true);
+    launcher.setTrayPrograms([](const AppList& list, const SearchResults&) {
+        std::vector<tray::TrayApp> found;
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            const QString target = list[i].target.toLower();
+            if (target.endsWith(u"\\weixin.exe"_s) || list[i].id == u"Weixin"_s)
+                found.push_back({i, {target}, true});
+            else if (target.endsWith(u"\\chrome.exe"_s) || list[i].id == u"Chrome"_s)
+                found.push_back({i, {target}, false});
+        }
+        return found;
+    });
+    ClipStore store(temporary.filePath(u"clipboard"_s));
+    check(store.open(QDateTime::currentMSecsSinceEpoch()), u"could not open isolated history"_s);
+    ClipboardWatcher watcher({}, {});
+    Clipboard clipboard(&store, &watcher);
+    Placement placement(stateFile, u"Launcher"_s);
+    WindowFrame frame(false);
+    QQmlComponent component(qmlEngine, u"WinShun"_s, u"Main"_s);
+    std::unique_ptr<QObject> object(component.createWithInitialProperties({
+        {u"launcher"_s, QVariant::fromValue(&launcher)}, {u"clipboard"_s, QVariant::fromValue(&clipboard)},
+        {u"frame"_s, QVariant::fromValue(&frame)}, {u"placement"_s, QVariant::fromValue(&placement)}}));
+    auto* window = qobject_cast<QQuickWindow*>(object.get());
+    if (!window) {
+        qWarning().noquote() << component.errorString();
+        return false;
+    }
+    window->create();
+    if (width > 0)
+        window->setWidth(width);
+    launcher.setWindow(window);
+    window->show();
+    // Do not call handleShown(false) which triggers m_apps->refresh() and replaces
+    // our isolated AppCatalog with this PC's Start Menu; trigger search + tray scan directly.
+    launcher.setQuery(u"wx"_s);
+    const auto waitFor = [&](const std::function<bool()>& done, int limit = 5000) {
+        QElapsedTimer waited;
+        waited.start();
+        while (!done() && waited.elapsed() < limit)
+            pump(20);
+        settle(window, 2);
+        return done();
+    };
+    waitFor([&] {
+        return launcher.results()->count() > 0
+            && launcher.results()->data(launcher.results()->index(0), ResultModel::TrayResultRole).toBool();
+    });
+    settle(window, 4);
+
+    check(launcher.results()->count() == 1, u"single WeChat row (no duplicate): "_s + QString::number(launcher.results()->count()));
+    const QModelIndex first = launcher.results()->index(0);
+    check(launcher.results()->data(first, ResultModel::TrayResultRole).toBool(), u"WeChat row is marked inTray"_s);
+    launcher.chooseRow(0);
+    settle(window, 4);
+
+    const QVariantMap hints = launcher.keyHints();
+    check(hints.value(u"enter"_s).toString() == Launcher::tr("唤起窗口"), u"footer Enter hint says 唤起窗口: "_s + hints.value(u"enter"_s).toString());
+    check(hints.value(u"secondKeys"_s).toString() == u"Shift+Enter"_s, u"footer secondKeys is Shift+Enter"_s);
+    check(hints.value(u"second"_s).toString() == Launcher::tr("新开一个"), u"footer second hint says 新开一个: "_s + hints.value(u"second"_s).toString());
+
+    const QVariantList menu = launcher.menuItems(0);
+    check(menu.size() >= 2
+            && menu[0].toMap().value(u"text"_s).toString() == Launcher::tr("唤起窗口")
+            && menu[1].toMap().value(u"text"_s).toString() == Launcher::tr("新开一个")
+            && menu[1].toMap().value(u"shortcut"_s).toString() == u"Shift+Enter"_s,
+        u"context menu offers 唤起窗口 + 新开一个"_s);
+
+    auto* row0 = visualNamed(window->contentItem(), u"resultRow-0"_s);
+    auto* tag = row0 ? visualNamed(row0, u"emptyTag"_s) : nullptr;
+    auto* launchBtn = row0 ? visualNamed(row0, u"launchNewAction"_s) : nullptr;
+    check(tag && tag->isVisible(), u"tray pill tag is visible"_s);
+    check(launchBtn && launchBtn->isVisible(), u"inline launch-new button is visible"_s);
+    if (tag && launchBtn) {
+        const QRectF tagRect(tag->mapToScene(QPointF(0, 0)), QSizeF(tag->width(), tag->height()));
+        const QRectF btnRect(launchBtn->mapToScene(QPointF(0, 0)), QSizeF(launchBtn->width(), launchBtn->height()));
+        check(!tagRect.intersects(btnRect), u"tray pill and inline button do not overlap"_s);
+    }
+    check(saveGrab(window, output.filePath(u"tray-app-row.png"_s)), u"render tray-app-row"_s);
+
+    // Tray-only helper without a hidden main window (Chrome background mode) must stay untouched.
+    launcher.setQuery(u"chrome"_s);
+    waitFor([&] {
+        return launcher.results()->count() > 0
+            && launcher.results()->data(launcher.results()->index(0), ResultModel::NameRole).toString() == u"Google Chrome"_s;
+    });
+    settle(window, 4);
+    check(!launcher.results()->data(launcher.results()->index(0), ResultModel::TrayResultRole).toBool(),
+        u"tray-only helper without hidden main window is NOT marked inTray"_s);
+    check(launcher.keyHints().value(u"enter"_s).toString() == Launcher::tr("打开"),
+        u"tray-only helper keeps Enter=打开"_s);
+
+    window->hide();
+    return ok;
+}
+
 bool checkAppsGrid(QQmlEngine* qmlEngine, const QDir& output)
 {
     keepWindowsUnseen(); // its Placement brings it onto the screen, under the PC's own pointer
@@ -696,7 +834,7 @@ bool checkIconStandIn(QQmlEngine* qmlEngine, const QDir& output)
 // there is none yet, one unfavorited from the row; no row; the choices handed
 // on for the settings to keep. No app is ever opened: nothing here clicks a
 // tile with the left button or presses Enter on one.
-bool checkHomeApps(QQmlEngine* qmlEngine, const QDir& output)
+bool checkHomeApps(QQmlEngine* qmlEngine, const QDir& output, bool placeholder)
 {
     bool ok = true;
     const auto check = [&](bool condition, const QString& reason) {
@@ -717,9 +855,9 @@ bool checkHomeApps(QQmlEngine* qmlEngine, const QDir& output)
         app.prepare();
         return app;
     };
-    const AppList list {program(u"记事本"_s, u"System32\\notepad.exe"_s),
+    const AppList list = placeholder ? AppList{} : AppList {program(u"记事本"_s, u"System32\\notepad.exe"_s),
         program(u"Windows PowerShell ISE"_s, u"System32\\WindowsPowerShell\\v1.0\\powershell_ise.exe"_s),
-        program(u"画图"_s, u"System32\\mspaint.exe"_s), program(u"命令提示符"_s, u"System32\\cmd.exe"_s),
+        program(u"文件资源管理器"_s, u"explorer.exe"_s), program(u"命令提示符"_s, u"System32\\cmd.exe"_s),
         program(u"注册表编辑器"_s, u"regedit.exe"_s), program(u"任务管理器"_s, u"System32\\Taskmgr.exe"_s),
         program(u"字符映射表"_s, u"System32\\charmap.exe"_s), program(u"磁盘清理"_s, u"System32\\cleanmgr.exe"_s)};
     apps.setApps(std::make_shared<const AppList>(list));
@@ -753,6 +891,56 @@ bool checkHomeApps(QQmlEngine* qmlEngine, const QDir& output)
     launcher.setWindow(window);
     frame.setWindow(window);
     placement.setWindow(window);
+    if (placeholder) {
+        const auto app = QCoreApplication::applicationDirPath();
+        const auto id = u"winshun.yiyan"_s;
+        // test.ps1 builds the program without staging the whole library.
+        const auto root = temporary.filePath(u"plugins"_s);
+        const auto folder = root + u'/' + id;
+        if (!QDir().mkpath(folder)
+            || !QFile::copy(app + u"/generated/winshun.yiyan.json"_s, folder + u"/plugin.json"_s)
+            || !QFile::copy(app + u"/WinShunYiyan.exe"_s, folder + u"/WinShunYiyan.exe"_s))
+            return false;
+        plugin::Host host({.userPluginDir = root,
+            .runnerExe = QDir::toNativeSeparators(app + u"/WinShunPluginHost.exe"_s),
+            .appDir = app, .version = QStringLiteral(WINSHUN_VERSION)});
+        host.catalog().scan();
+        host.setEnabled(id, true);
+        launcher.setPluginHost(&host);
+        host.setPluginSettings(id, {{u"format"_s, u"{date} {weekday} · {time}"_s}});
+        host.preload();
+        showOffScreen(window);
+        launcher.handleShown(true);
+        settle(window);
+        window->setWidth(640);
+        const auto wait = [&](auto ready) {
+            QElapsedTimer elapsed;
+            elapsed.start();
+            while (!ready() && elapsed.elapsed() < 5000)
+                pump(20);
+            settle(window);
+            return ready();
+        };
+        check(wait([&] { return launcher.pluginPlaceholder().contains(u':'); }), u"clock missing"_s);
+        auto* hint = visualNamed(window->contentItem(), u"launcherPlaceholder"_s);
+        check(hint && hint->isVisible() && hint->property("text").toString() == launcher.pluginPlaceholder()
+                && !hint->property("truncated").toBool(), u"clock not shown in full"_s);
+        check(window->grabWindow().save(output.filePath(u"clock.png"_s)), u"clock screenshot"_s);
+        launcher.setQuery(u"WinShun"_s);
+        settle(window);
+        check(hint && !hint->isVisible(), u"hint overlaps input"_s);
+        launcher.setQuery({});
+        host.setPluginSettings(id, {{u"format"_s, u"{quote}"_s}, {u"lines"_s, u"<b>Win顺</b>"_s}});
+        check(wait([&] { return launcher.pluginPlaceholder() == u"<b>Win顺</b>"; }), u"settings change"_s);
+        host.setEnabled(id, false);
+        settle(window);
+        check(launcher.pluginPlaceholder().isEmpty() && hint && hint->isVisible()
+                && !hint->property("text").toString().contains(u"<b>"), u"disabled provider"_s);
+        launcher.handleHidden();
+        launcher.setPluginHost(nullptr);
+        host.shutdown(false);
+        return ok;
+    }
     // The row shows only in the box standing on the taskbar, which Placement
     // keeps there: on the screen, then, but unseen and taking no click.
     window->setFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus | Qt::WindowTransparentForInput);
@@ -1216,7 +1404,9 @@ bool checkFooterTip(QQmlEngine* qmlEngine, const QDir& output, int width)
 // there pushed Ctrl+Enter's hint out and back with each key typed. Real
 // Main.qml, Launcher and plugin host, with a resident PowerShell plugin that
 // answers 1.5 s late; nothing of the user's is touched.
-bool checkFooterStatus(QQmlEngine* qmlEngine, const QDir& output, int width)
+// --pairing-keys uses the same isolated resident host to check the default
+// action for a notification's single request with Enter and a row click.
+bool checkResidentPlugin(QQmlEngine* qmlEngine, const QDir& output, int width, bool pairingKeys)
 {
     bool ok = true;
     QStringList failures;
@@ -1249,7 +1439,17 @@ while ($null -ne ($line = $in.ReadLine())) {
     try { $m = $line | ConvertFrom-Json } catch { continue }
     switch ($m.method) {
         'initialize' { Send @{ id = $m.id; result = @{ protocolVersion = '1'; name = 'test.slow' } } }
-        'query' { Start-Sleep -Milliseconds 1500; Send @{ id = $m.id; result = @{ items = @() } } }
+        'query' {
+            if ($m.params.text -eq 'pair #7') {
+                $request = @{ id='pair-7'; title='Code 123 456'; subtitle='Compare the codes before agreeing'; data=@{pair=7}
+                    actions=@(@{id='accept';title='Agree';key='Enter'},@{id='decline';title='Decline';key='Ctrl+Enter'}) }
+                Send @{id=$m.id; result=@{items=@($request)}}
+            } else { Start-Sleep -Milliseconds 1500; Send @{ id = $m.id; result = @{ items = @() } } }
+        }
+        'action' {
+            $answer = $m.params.action + '-' + $m.params.item.data.pair
+            Send @{id=$m.id; result=@{effects=@(@{type='setQuery';text=$answer},@{type='keep'})}}
+        }
         'shutdown' { Send @{ id = $m.id; result = @{} }; exit 0 }
         default { if ($null -ne $m.id) { Send @{ id = $m.id; result = @{} } } }
     }
@@ -1301,6 +1501,41 @@ while ($null -ne ($line = $in.ReadLine())) {
     placement.setWindow(window);
     showOffScreen(window);
     launcher.setScope(Launcher::All);
+    if (pairingKeys) {
+        const auto until = [&](auto ready) {
+            QElapsedTimer timer;
+            timer.start();
+            while (!ready() && timer.elapsed() < 6000)
+                pump(10);
+            return ready();
+        };
+        launcher.handleShown();
+        for (bool keyboard : {true, false}) {
+            launcher.openedFromToast(u"test.slow"_s);
+            launcher.setQuery(u"slowfind pair #7"_s);
+            if (!until([&] {
+                    const auto* row = launcher.results()->at(0);
+                    return launcher.currentRow() == 0 && row && row->name == u"Code 123 456" && !launcher.stale();
+                })) {
+                check(false, u"pair request did not receive keyboard focus"_s);
+                break;
+            }
+            settle(window);
+            if (keyboard) {
+                QKeyEvent down(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                QKeyEvent up(QEvent::KeyRelease, Qt::Key_Return, Qt::NoModifier);
+                QCoreApplication::sendEvent(window, &down);
+                QCoreApplication::sendEvent(window, &up);
+            } else {
+                launcher.clickRow(0, false);
+            }
+            check(until([&] { return launcher.query() == u"accept-7"; }),
+                keyboard ? u"Enter did not approve request 7"_s : u"row click did not approve request 7"_s);
+        }
+        launcher.handleHidden();
+        window->hide();
+        return ok;
+    }
     auto* status = visualNamed(window->contentItem(), u"footerStatus"_s);
     auto* hints = visualNamed(window->contentItem(), u"footerKeyHints"_s);
     if (!status || !hints) {
@@ -1755,6 +1990,118 @@ bool checkPreferredFolders(QQmlEngine* qml, const QDir& output)
     return passed;
 }
 
+// --empty-footer: stop at the last line of favorites. A message or a single
+// control must be able to bring the footer back after it has disappeared.
+bool checkEmptyFooter(QQuickWindow* window, Launcher& launcher, Favorites& favorites, const QDir& output)
+{
+    auto* footer = visualNamed(window->contentItem(), u"launcherFooter"_s);
+    auto* tiles = visualNamed(window->contentItem(), u"favoriteTiles"_s);
+    if (!footer || !tiles)
+        return false;
+    bool passed = true;
+    const auto check = [&](const QString& name, bool shown) {
+        settle(window);
+        const qreal bottom = tiles->mapToScene({0, tiles->height()}).y();
+        const qreal gap = window->height() - bottom;
+        const bool ok = tiles->isVisible() && tiles->height() > 0 && footer->isVisible() == shown
+            && qAbs(gap - (shown ? footer->height() : 0)) < 1;
+        say(u"%1 %2: window %3, tiles end %4, footer visible %5"_s.arg(ok ? u"ok"_s : u"FAIL"_s, name)
+                .arg(window->height()).arg(bottom).arg(footer->isVisible()));
+        passed = saveGrab(window, output.filePath(name + u".png"_s)) && ok && passed;
+    };
+    launcher.setKeyboardHints(false, false);
+    check(u"favorites"_s, false);
+    launcher.setPinned(true);
+    check(u"pinned"_s, true);
+    QElapsedTimer elapsed;
+    for (elapsed.start(); !launcher.statusText().isEmpty() && elapsed.elapsed() < 3000;)
+        pump(20);
+    check(u"quiet"_s, false);
+    launcher.setUpdateVersion(u"1.2.3"_s);
+    check(u"update"_s, true);
+    launcher.setUpdateVersion({});
+    launcher.setKeyboardHints(true, false);
+    check(u"help"_s, true);
+    launcher.setKeyboardHints(false, true);
+    check(u"keys"_s, true);
+    launcher.setCurrentRow(-1); // hints enabled but no key has a label
+    check(u"no-keys"_s, false);
+    launcher.setCurrentRow(0);
+    check(u"keys-back"_s, true);
+    launcher.setKeyboardHints(false, false);
+    check(u"hidden-again"_s, false);
+
+    const auto heading = [&](const QString& name, bool add, bool more, bool groups) {
+        settle(window);
+        const auto shown = [&](const QString& id) { return shownNamed(tiles, id) != nullptr; };
+        const bool ok = shown(u"favoriteTilesAddButton"_s) == add && shown(u"favoriteTilesMore"_s) == more
+            && shown(u"favoriteTilesGroupStrip"_s) == groups;
+        say((ok ? u"ok: "_s : u"FAIL: "_s) + name);
+        passed = saveGrab(window, output.filePath(name + u".png"_s)) && ok && passed;
+    };
+    launcher.setFavoriteTileLines(1);
+    heading(u"overflow"_s, true, true, false);
+    launcher.setFavoriteTileLines(2);
+    heading(u"all-fit"_s, false, false, false);
+
+    // Compact icons-only mode: shorter tile height, more columns per row,
+    // no permanent bottom label, and hover still surfaces the name tip.
+    const int namedCols = tiles->property("columns").toInt();
+    const int namedTileHeight = tiles->property("tileHeight").toInt();
+    launcher.setFavoriteTiles(true, true);
+    settle(window);
+    const int iconCols = tiles->property("columns").toInt();
+    const int iconTileHeight = tiles->property("tileHeight").toInt();
+    const bool compactOk = iconCols > namedCols && iconTileHeight < namedTileHeight && iconTileHeight == 56
+        && tiles->isVisible() && tiles->height() > 0 && !footer->isVisible();
+    say(u"%1 icons-only: cols %2->%3, tileHeight %4->%5, window %6"_s.arg(compactOk ? u"ok"_s : u"FAIL"_s)
+            .arg(namedCols).arg(iconCols).arg(namedTileHeight).arg(iconTileHeight).arg(window->height()));
+    passed = saveGrab(window, output.filePath(u"icons-only.png"_s)) && compactOk && passed;
+    launcher.setFavoriteTiles(true, false);
+    settle(window);
+
+    // The star's menu opens on the first favorite. End reaches management,
+    // even beyond the first page. Never press Enter on a favorite.
+    const auto key = [&](int code, Qt::KeyboardModifiers modifiers = {}) {
+        QKeyEvent event(QEvent::KeyPress, code, modifiers);
+        QCoreApplication::sendEvent(window, &event);
+        pump(100);
+    };
+    key(Qt::Key_B, Qt::AltModifier);
+    QQuickWindow* menu = nullptr;
+    for (auto* other : QGuiApplication::allWindows()) {
+        if (other->isVisible() && other->objectName() == u"searchFavoritesMenu")
+            menu = qobject_cast<QQuickWindow*>(other);
+    }
+    if (!menu || menu->property("highlighted").toInt() != 0)
+        return false;
+    key(Qt::Key_End);
+    settle(menu);
+    const auto entries = menu->property("entries").toList();
+    const bool manage = entries.size() == launcher.tileRows() + 2 && menu->property("highlighted").toInt() == entries.size() - 1
+        && entries.last().toMap().value(u"text"_s) == QCoreApplication::translate("FavoriteTiles", "添加或管理收藏");
+    passed = saveGrab(menu, output.filePath(u"manage.png"_s)) && passed;
+    int requests = 0;
+    const auto connection = QObject::connect(&launcher, &Launcher::favoriteSettingsRequested, [&](const QString& path) {
+        if (path.isEmpty()) ++requests;
+    });
+    key(manage ? Qt::Key_Return : Qt::Key_Escape);
+    QObject::disconnect(connection);
+    if (requests != 1 || menu->isVisible()) {
+        say(u"FAIL: the star menu did not open favorite settings"_s);
+        passed = false;
+    }
+
+    launcher.setStartList(Launcher::RecentlyOpened);
+    check(u"recent"_s, true);
+    launcher.setRecordHistory(true);
+    heading(u"with-history"_s, true, false, false);
+    launcher.setStartList(Launcher::NoStartList);
+    if (favorites.addGroup(u"Work"_s).isEmpty()) return false;
+    heading(u"grouped"_s, true, false, true);
+    return passed;
+}
+
 // --plugin-favorite-reopen: production Main.qml/Launcher/SearchEngine. A
 // plugin's function kept in the favorites (局域网传输, the command's own row)
 // came once more each time the window was closed and opened again
@@ -1762,8 +2109,9 @@ bool checkPreferredFolders(QQmlEngine* qml, const QDir& output)
 // place, and the plugins' rows on screen were put back among the new ones,
 // though the favorites' come with them. Nothing typed (the tiles) and typed
 // (the favorite promoted), each reopened twice: the favorite there once.
-bool checkPluginFavoriteReopen(QQmlEngine* qml, const QDir& output)
+bool checkFavoriteTiles(QQmlEngine* qml, const QDir& output, bool emptyFooter)
 {
+    keepWindowsUnseen();
     QTemporaryDir temporary;
     if (!temporary.isValid()) return false;
     IndexService::Options opts;
@@ -1794,6 +2142,17 @@ bool checkPluginFavoriteReopen(QQmlEngine* qml, const QDir& output)
     Favorite plugin {Favorite::Kind::Plugin, pluginPath, u"局域网传输"_s, {}};
     plugin.pluginItem = QJsonObject {{u"id"_s, u"#hint"_s}, {u"title"_s, u"局域网传输"_s}};
     if (!favorites.add(kept) || !favorites.add(plugin)) return false;
+    if (emptyFooter) {
+        launcher.setStartList(Launcher::NoStartList);
+        launcher.setScopeButton(true);
+        launcher.setRecordHistory(false);
+        history.record(QDir::toNativeSeparators(temporary.path()), QDateTime::currentMSecsSinceEpoch());
+        for (int i = 1; i <= 10; ++i) {
+            const QString path = temporary.filePath(u"Folder %1"_s.arg(i));
+            if (!QDir().mkdir(path) || !favorites.add(favoriteForPath(QDir::toNativeSeparators(path), true)))
+                return false;
+        }
+    }
     launcher.setFavorites(&favorites);
     launcher.setStartOptions(5, true);
     launcher.setFavoriteTiles(true);
@@ -1847,13 +2206,23 @@ bool checkPluginFavoriteReopen(QQmlEngine* qml, const QDir& output)
     const auto check = [&](const QString& name, bool okay) {
         report.insert(name, okay);
         passed = passed && okay;
-        if (!okay) say(u"plugin favorite reopen failed: "_s + name);
+        if (!okay) say(u"favorite tiles failed: "_s + name);
     };
     index.start();
     check(u"index_ready"_s, waitFor([&] { return index.state() == IndexService::State::Ready; }, 30000));
     launcher.setScope(Launcher::All);
+    if (emptyFooter)
+        placement.rememberWidth(640, 640);
     showOffScreen(window);
-    launcher.handleShown();
+    launcher.handleShown(/*deferBackgroundWork=*/emptyFooter); // the footer only needs the isolated favorites
+    if (emptyFooter) {
+        check(u"two_lines"_s, settled() && launcher.tileRows() == 12 && window->width() == 640);
+        check(u"empty_footer"_s, checkEmptyFooter(window, launcher, favorites, output));
+        launcher.handleHidden();
+        window->hide();
+        index.shutdown();
+        return passed;
+    }
     check(u"first_shown"_s, settled() && waitFor([&] { return launcher.tileRows() == 2; }));
 
     // Nothing typed: the two favorites as tiles, the plugin's once, each time.
@@ -2293,6 +2662,8 @@ int runResults(const QStringList& args)
             ? std::min(g_warnings, 100) : 4;
     if (args.contains(u"--preview-interactions"_s))
         return checkPreviewInteractions(&engine, out) ? std::min(g_warnings, 100) : 4;
+    if (args.contains(u"--preview-reveal"_s))
+        return checkPreviewReveal(&engine, out) ? std::min(g_warnings, 100) : 4;
     if (args.contains(u"--archive-preview"_s))
         return checkArchivePreview(&engine, out, valueAfter(args, u"--fixtures"), args.contains(u"--narrow"_s),
                    valueAfter(args, u"--width").toInt()) ? std::min(g_warnings, 100) : 4;
@@ -2300,8 +2671,16 @@ int runResults(const QStringList& args)
         return checkPdfPreview(&engine, out, valueAfter(args, u"--file"), args.contains(u"--narrow"_s)) ? std::min(g_warnings, 100) : 4;
     if (args.contains(u"--audio-preview"_s))
         return checkAudioPreview(&engine, out, args.contains(u"--narrow"_s)) ? std::min(g_warnings, 100) : 4;
+    if (args.contains(u"--hex-preview"_s))
+        return checkHexPreview(&engine, out, args.contains(u"--narrow"_s), valueAfter(args, u"--width").toInt()) ? std::min(g_warnings, 100) : 4;
     if (args.contains(u"--drop-pie-sources"_s))
         return checkDropPieSources(&engine, out) ? std::min(g_warnings, 100) : 4;
+    if (args.contains(u"--pairing-keys"_s))
+        return checkResidentPlugin(&engine, out, 680, true) ? std::min(g_warnings, 100) : 4;
+    if (args.contains(u"--clipboard-sync"_s))
+        return checkClipboardInteractions(&engine, out, ClipboardCheck::Sync) ? std::min(g_warnings, 100) : 4;
+    if (args.contains(u"--clipboard-rows"_s))
+        return checkClipboardInteractions(&engine, out, ClipboardCheck::Rows) ? std::min(g_warnings, 100) : 4;
     if (args.contains(u"--clipboard-sizing"_s))
         return checkClipboardInteractions(&engine, out, ClipboardCheck::Sizing) ? std::min(g_warnings, 100) : 4;
     if (args.contains(u"--clipboard-hold-pick"_s))
@@ -2326,10 +2705,16 @@ int runResults(const QStringList& args)
         return checkApproximateNote(&engine, out) ? std::min(g_warnings, 100) : 4;
     if (args.contains(u"--apps-grid"_s))
         return checkAppsGrid(&engine, out) ? std::min(g_warnings, 100) : 4;
+    if (args.contains(u"--tray-app-row"_s))
+        return checkTrayAppRow(&engine, out, valueAfter(args, u"--width").toInt()) ? std::min(g_warnings, 100) : 4;
     if (args.contains(u"--icon-stand-in"_s))
         return checkIconStandIn(&engine, out) ? 0 : 4; // the held lookup is named in the log, as it should be
-    if (args.contains(u"--home-apps"_s))
-        return checkHomeApps(&engine, out) ? std::min(g_warnings, 100) : 4;
+    if (args.contains(u"--placeholder"_s))
+        QLocale::setDefault(QLocale(previewLanguage(args)));
+    if (args.contains(u"--home-apps"_s) || args.contains(u"--placeholder"_s))
+        return checkHomeApps(&engine, out, args.contains(u"--placeholder"_s)) ? std::min(g_warnings, 100) : 4;
+    if (args.contains(u"--spreadsheet-preview"_s))
+        return checkSpreadsheetPreview(&engine, out, valueAfter(args, u"--width").toInt()) ? std::min(g_warnings, 100) : 4;
     if (args.contains(u"--content-pane"_s)) {
         engine.addImageProvider(u"thumbnail"_s, new ThumbnailProvider);
         return checkContentPane(&engine, out) ? std::min(g_warnings, 100) : 4;
@@ -2342,9 +2727,9 @@ int runResults(const QStringList& args)
         engine.addImageProvider(u"thumbnail"_s, new ThumbnailProvider);
         return checkPreferredFolders(&engine, out) ? std::min(g_warnings, 100) : 4;
     }
-    if (args.contains(u"--plugin-favorite-reopen"_s)) {
+    if (args.contains(u"--plugin-favorite-reopen"_s) || args.contains(u"--empty-footer"_s)) {
         engine.addImageProvider(u"thumbnail"_s, new ThumbnailProvider);
-        return checkPluginFavoriteReopen(&engine, out) ? std::min(g_warnings, 100) : 4;
+        return checkFavoriteTiles(&engine, out, args.contains(u"--empty-footer"_s)) ? std::min(g_warnings, 100) : 4;
     }
     ResultModel results;
     results.setThumbnails(false); // synthetic paths: no thumbnail handler or real file access
@@ -2477,7 +2862,7 @@ int runResults(const QStringList& args)
     if (args.contains(u"--footer-tip"_s))
         return finish(window, checkFooterTip(&engine, out, valueAfter(args, u"--width", u"760"_s).toInt()) && saved);
     if (args.contains(u"--footer-status"_s))
-        return finish(window, checkFooterStatus(&engine, out, valueAfter(args, u"--width", u"760"_s).toInt()) && saved);
+        return finish(window, checkResidentPlugin(&engine, out, valueAfter(args, u"--width", u"760"_s).toInt(), false) && saved);
     if (args.contains(u"--shortcut-panel"_s))
         return finish(window, checkShortcutPanels(&engine, out) && saved);
     if (args.contains(u"--search-caret"_s))
@@ -2500,12 +2885,18 @@ int runResults(const QStringList& args)
     if (args.contains(u"--file-type-folder"_s)) {
         bool passed = true;
         checkLauncherFilters(window, &engine, out, false, false, &passed);
-        say(passed ? u"文件类型范围：cw:、范围更新、直接选择和多选验证通过"_s : u"文件类型范围验证失败"_s);
+        const bool sortPassed = checkPanelSortSelection(&engine, out);
+        passed = passed && sortPassed;
+        say(passed ? u"文件类型范围与面板排序选中：验证通过"_s : u"文件类型范围或面板排序选中验证失败"_s);
         return finish(window, passed && saved);
     }
     if (args.contains(u"--file-metadata"_s)) {
         checkLauncherFilters(window, &engine, out, false);
         saved = checkClipboardInteractions(&engine, out) && saved;
+    }
+    // --row-metadata: just the six size/date combinations and their layout,
+    // without running the clipboard and filter workflows.
+    if (args.contains(u"--file-metadata"_s) || args.contains(u"--row-metadata"_s)) {
         SearchResults files;
         const QDateTime when(QDate(2024, 3, 5), QTime(14, 32));
         const QDateTime now(QDate(2026, 10, 25), QTime(15, 0));
@@ -2582,8 +2973,11 @@ int runResults(const QStringList& args)
                         const QString dateText = results.data(results.index(i), ResultModel::ModifiedRole).toString();
                         const bool sizeVisible = (mode.size || mode.sort) && !sizeText.isEmpty();
                         const bool dateVisible = mode.date && !dateText.isEmpty();
+                        // Hidden labels must not lay out values. Turning them
+                        // back on must still pick up the current row.
                         if (size->isVisible() != sizeVisible || date->isVisible() != dateVisible
-                            || size->property("text").toString() != sizeText || date->property("text").toString() != dateText)
+                            || size->property("text").toString() != (sizeVisible ? sizeText : QString())
+                            || date->property("text").toString() != (dateVisible ? dateText : QString()))
                             qWarning("preview: wrong metadata for row %d", i);
                         if (meta->isVisible() && (text->width() < 0 || text->x() + text->width() + 15 > meta->x()
                             || meta->x() + meta->width() > row->width()))

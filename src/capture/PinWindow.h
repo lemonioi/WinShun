@@ -4,7 +4,9 @@
 #include "Geometry.h"
 #include "PinPill.h"
 #include "PinTools.h"
+#include "PinTranslateChrome.h"
 #include "SmartRedact.h"
+#include "TranslateOverlay.h"
 
 #include <QColor>
 #include <QImage>
@@ -20,6 +22,8 @@
 #include <vector>
 
 namespace ws::capture {
+
+namespace annot { struct Project; }
 
 // What a pin tells its owner about the keyboard and the mouse, for its key
 // card (GitHub #343, PinHintPolicy): a button down or let go, a key or the wheel.
@@ -73,7 +77,11 @@ public:
         std::function<void(PinWindow*)> edit; // E: the editing window on this picture
         std::function<void(PinWindow*)> ocr; // O: the words in this picture
         std::function<void(PinWindow*)> ocrCopy; // Shift+C: read and copy all words in this picture (#423)
-        std::function<void(PinWindow*)> formula; // Shift+F: the formula in this picture
+        std::function<void(PinWindow*)> formula; // Shift+F / 识别公式
+        std::function<void(PinWindow*)> translate; // Shift+T / 翻译
+        std::function<void(PinWindow*, const QString& target)> retranslate; // target language changed / retry on bar
+        std::function<void(PinWindow*, QPoint screenAnchor)> chooseTranslateTarget; // target dropdown on bar
+        std::function<void()> openTranslateSetup; // setup button on error bar
         std::function<void(PinWindow*)> hang; // F4: this picture onto the 晾衣绳
         std::function<void(PinWindow*)> collage; // Alt+D: this picture into the 拼图 window (#802)
         std::function<bool()> dark; // the border's grey
@@ -93,6 +101,9 @@ public:
             readLines;
         // Whether the OCR reader is installed; empty: assumed available whenever readLines is set.
         std::function<bool()> ocrAvailable;
+        // Identifies the active OCR recognition model on disk so cached lines/blocks
+        // are invalidated if the user switches OCR language or model (#861).
+        std::function<QString()> ocrModelKey;
         // The edge tabs of the other pins on `monitorWork` (physical), so a new one goes beside them.
         std::function<std::vector<QRect>(const PinWindow* self)> takenTabs;
         // Where the pointer is (physical); empty: the system's. A test's own, so that it moves no mouse.
@@ -178,15 +189,20 @@ public:
     void setScreenshot(bool on) { m_screenshot = on; }
     // The annotated picture's editable form (opaque bytes, empty: none),
     // kept for the editing window of stage 4b.
-    const QByteArray& project() const { return m_project; }
+    QByteArray project() const;
+    annot::Project editingProject() const;
     void setProject(QByteArray project) { m_project = std::move(project); }
     // A pin of copied words (GitHub #388): what Ctrl+C copies instead of the
     // picture, until it is edited (setPicture); empty: a picture's pin.
-    const QString& copiedText() const { return m_copiedText; }
+    QString copiedText() const;
     void setCopiedText(QString text) { m_copiedText = std::move(text); }
     // Entry id in PinHistory (#446), 0 when untracked.
     quint64 historyId() const { return m_historyId; }
     void setHistoryId(quint64 id) { m_historyId = id; }
+    // When removed from PinHistory while still open on screen (#868), do not
+    // re-record this pin when the user eventually closes it.
+    bool skipHistoryOnClose() const { return m_skipHistoryOnClose; }
+    void setSkipHistoryOnClose(bool skip) { m_skipHistoryOnClose = skip; }
     // Original writable image file path (#427), empty for captures/bitmaps/non-writable files.
     const QString& sourcePath() const { return m_sourcePath; }
     void setSourcePath(QString path) { m_sourcePath = std::move(path); }
@@ -206,14 +222,39 @@ public:
     // (turned, flipped, edited: revision() counts those); else nothing
     // happens. Turning, flipping or editing afterwards leaves one side only.
     bool setTranslation(const QImage& translated, const QString& words, int revision);
+    // Modern in-place translation flow:
+    //  1) setTranslating() shows a sleek busy status on the floating bar.
+    //  2) setTranslationPending() caches the OCR lines/blocks (zero re-OCR on
+    //     flip or language switch) and paints shimmering skeletons over the blocks.
+    //  3) setTranslationLayout() updates the vector layout (supports progressive
+    //     partial updates while remaining blocks are still pending) and populates
+    //     the selectable text layer directly (zero re-OCR on translated side).
+    //  4) setTranslationError() keeps the pin alive and shows an inline Retry /
+    //     Setup action right on the floating bar.
+    void setTranslating(const QString& statusText, const QString& targetCode = {});
+    bool setTranslationPending(const QList<RedactLine>& originalLines, const QList<TextBlock>& blocks,
+        const QString& targetCode, const QString& statusText, int revision, const QString& modelKey = {});
+    bool setTranslationLayout(const TranslatedLayout& layout, const QString& targetCode, const QString& busyProgress,
+        int revision);
+    void setTranslationError(const QString& message, const QString& actionLabel, bool isSetup, int revision,
+        bool hasSource = true);
     int revision() const { return m_revision; }
-    bool hasOtherSide() const { return !m_other.isNull(); }
+    bool hasOtherSide() const { return !m_other.isNull() || !m_translateLayout.isEmpty(); }
     bool translationShown() const { return m_translationShown; }
+    bool translateActive() const { return m_translateActive; }
+    const QList<TextBlock>& translateBlocks() const { return m_translateBlocks; }
+    const QString& translateModelKey() const { return m_translateModelKey; }
+    const QString& translateTarget() const { return m_translateTarget; }
+    const TranslatedLayout& translateLayout() const { return m_translateLayout; }
+    // Translated text of the block under `screenPoint` (physical), or empty.
+    QString blockTranslationAt(QPoint screenPoint) const;
     // The picture as it was taken, whichever side shows: what its words are read from.
-    QImage originalImage() const { return m_translationShown && !m_other.isNull() ? m_other : image(); }
+    QImage originalImage() const;
     QImage readableOriginal() const { return pinOnPage(originalImage()); }
     // Its translation, whichever side shows; null: it has one side.
-    QImage translatedImage() const { return m_other.isNull() ? QImage() : m_translationShown ? image() : m_other; }
+    // For live vector layouts, rendered lazily on demand so normal display keeps
+    // only one full bitmap in memory instead of two.
+    QImage translatedImage() const;
     const QString& translatedWords() const { return m_translatedWords; }
     void showOtherSide();
     // A word in the floating status pill beside the picture; `stay`: until the next one (正在翻译…), else for a moment.
@@ -264,7 +305,7 @@ public:
     void collapse(PinForm to); // Tile or Edge
     void expand();
     // The PNG bytes kept while collapsed (empty while they are being made, or when in full).
-    const QByteArray& packed() const { return m_png; }
+    QByteArray packed() const;
     // The tab on the top edge, when it is one.
     std::optional<QRect> edgeTab() const;
     // A tab put back where it was along its edge (a pin coming back), clear of the other tabs.
@@ -272,10 +313,13 @@ public:
 
     // ---- picking text ----
     bool autoOcr() const { return m_autoOcr; }
+    bool autoOcrPending() const { return m_autoScan; }
     void setAutoOcr(bool on); // quietly reads lines for direct mouse selection and instant copy-all
     // Supplies already-known lines (copied-text card layout or capture prescan) without re-running OCR.
     void setRecognizedLines(QList<RedactLine> lines, bool announce = false);
     bool hasRecognizedLines() const { return m_readState == ReadState::Ready; }
+    const QList<RedactLine>& recognizedLines() const { return m_lines; }
+    const QString& recognizedModelKey() const { return m_readModelKey; }
     int recognizedLineCount() const { return static_cast<int>(m_lines.size()); }
     bool textMode() const { return m_textMode; }
     bool canPickText() const { return m_host.readLines != nullptr; }
@@ -286,6 +330,11 @@ public:
     bool hasPickedText() const { return !m_picked.isEmpty(); }
     QString pickedText() const; // the lines picked now
     bool copyPickedText(); // copies pickedText() and shows confirmation pill
+    enum class TextMark { Highlight, Underline, Wave };
+    bool canMarkText() const;
+    bool markPickedText(TextMark style);
+    bool canUndoTextMark(bool redo = false) const;
+    void undoTextMark(bool redo = false);
     // Copies all recognized text directly from cached lines (or runs/joins a scan);
     // returns false only when OCR is unavailable/unwired so the caller can show OCR setup.
     bool copyAllRecognizedText();
@@ -318,6 +367,8 @@ private:
     LRESULT handle(UINT message, WPARAM wParam, LPARAM lParam);
     void render(); // the whole window: shadow, border, picture
     void paintBorder(); // the border alone (the focus came or went)
+    QColor borderColor() const;
+    PinFrame::Corners displayedCorners(const QSize& pictureSize, const QSize& content) const;
     void present(); // the DIB onto the screen, at the opacity
     void setZoom(double zoom, QPoint cursor);
     void releasePixels();
@@ -344,6 +395,12 @@ private:
     double minZoom() const; // the smallest step, or the fitted zoom below it
     double maxAllowedZoom() const;
     void drawTextLayer(QImage& canvas, const QRect& picture);
+    struct Marks;
+    std::unique_ptr<Marks> m_marks[2]; // original and translation have different text geometry
+    QImage rawPicture() const;
+    QImage rawTranslation() const;
+    QImage markedPicture(QImage picture, bool translated) const;
+    void marksChanged();
     void drawScrollbars(QImage& canvas, const QRect& window);
     int hitScrollbar(QPoint cursor) const; // 0: none, 1: vertical, 2: horizontal
     void updateScrollHover(QPoint cursor);
@@ -358,6 +415,15 @@ private:
     void scheduleHintTimer(); // wakes only when a hold expires or a fade ticks
     void hintTick(); // the moments' timer: fades the hint and the pill out
     void syncPills(); // positions, paints or hides the floating pills outside the picture
+    TranslateChromeLook translateChromeLook() const;
+    bool wantsTranslateBar() const;
+    void syncTranslateChrome();
+    void updateTranslateHover(QPoint cursor);
+    void hideTranslateTip();
+    void showTranslateTipFor(int blockIndex);
+    void handleTranslateBarAction(TranslateBarAction action, QPoint screenAnchor);
+    void syncShimmerTimer();
+    void shimmerTick();
     void startReadLines(bool background);
     void maybeStartAutoOcr();
     void cancelPendingScan();
@@ -382,6 +448,8 @@ private:
     QImage m_image;
     QImage m_scaled; // the picture at m_zoom when that is not 1
     QSize m_imageSize; // the picture's size, whether or not m_image is there
+    int m_cornerRadius = 0; // detected symmetric rounded-corner radius of m_image (0 for opaque or arbitrary see-through)
+    int m_otherCornerRadius = 0; // m_other's corner radius when swapped across translation
     QPoint m_origin; // the picture's top left, physical (the tile's while collapsed)
     double m_zoom = 1.0;
     double m_fitZoom = 1.0; // the zoom it was pinned at: below 1 for a picture shown fitted (复位 goes back to it)
@@ -406,6 +474,7 @@ private:
     bool m_screenshot = true;
     QString m_copiedText; // copiedText()
     quint64 m_historyId = 0; // PinHistory entry id (#446)
+    bool m_skipHistoryOnClose = false;
     QString m_sourcePath; // original writable image file path (#427)
     QString m_groupId; // pin group id (#451), empty = default group
     bool m_shown = true;
@@ -413,9 +482,22 @@ private:
     bool m_groupHidden = false;
     bool m_putAway = false;
     QByteArray m_project;
-    QImage m_other; // the side not shown (the original under its translation, or the other way round); null: none
+    QImage m_other; // legacy/PinKeep other side bitmap; stays null for live vector translations (lazy m_bakedTranslation saves a full bitmap)
+    mutable QImage m_bakedTranslation; // lazily rasterized 1x translated image on copy/save/PinKeep/collapse
     QString m_translatedWords;
     bool m_translationShown = false;
+    bool m_translateActive = false;
+    QString m_translateTarget;
+    QString m_translateModelKey;
+    QList<TextBlock> m_translateBlocks;
+    TranslatedLayout m_translateLayout;
+    TranslateBarState m_translateBarState;
+    PinTranslateBar m_translateBar;
+    PinTranslateTip m_translateTip;
+    bool m_translateBarGrace = false;
+    int m_hoveredTranslateBlock = -1;
+    int m_pendingTipBlock = -1;
+    double m_shimmerPhase = 0.0;
     int m_revision = 0;
     bool m_hintStays = false;
     bool m_dragging = false;
@@ -472,8 +554,10 @@ private:
     bool m_copyAllWhenReady = false; // Shift+C asked while scan was in flight
     ReadState m_readState = ReadState::Unread;
     QList<RedactLine> m_lines;
+    QString m_readModelKey;
     ReadState m_otherReadState = ReadState::Unread;
     QList<RedactLine> m_otherLines;
+    QString m_otherReadModelKey;
     QList<PickedLine> m_picked;
     bool m_picking = false; // a drag under way
     bool m_pickDirect = false; // direct flowing drag on text (not explicit box mode)

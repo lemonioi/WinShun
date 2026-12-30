@@ -1,4 +1,5 @@
 // App's plugins: the host, the pictures and tools they are lent, the plugins that come with it.
+#include "PluginStorage.h"
 #include "App.h"
 #include "AppParts.h"
 #include "DoubleTapAction.h"
@@ -9,6 +10,7 @@
 #include "platform/OcrFiles.h"
 #include "platform/OcrPackage.h"
 #include "AiBridge.h"
+#include "AiSettings.h"
 #include "AppCatalog.h"
 #include "Backup.h"
 #include "BackupFiles.h"
@@ -16,6 +18,7 @@
 #include "ClipBackupFiles.h"
 #include "ClipStore.h"
 #include "Clipboard.h"
+#include "DiagnosticLog.h"
 #include "Diagnostics.h"
 #include "Favorites.h"
 #include "FileIconProvider.h"
@@ -23,6 +26,7 @@
 #include "QuickLook.h"
 #include "HostedExplorer.h"
 #include "Host.h"
+#include "Install.h"
 #include "TranslateText.h"
 #include "IndexFolder.h"
 #include "KeyChord.h"
@@ -46,6 +50,7 @@
 #include "Unc.h"
 #include "Updater.h"
 #include "UpdatePackage.h"
+#include "VoiceMatch.h"
 #include "WebDav.h"
 #include "WinShunUri.h"
 #include "platform/Credentials.h"
@@ -70,6 +75,7 @@
 
 #include <QBuffer>
 #include <QClipboard>
+#include <QDateTime>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
@@ -703,12 +709,28 @@ void App::setUpAppTools()
     // taskbar with the row of apps opened most, not where its user has it.
     tools.push_back({u"show_launcher"_s, plugin::Permission::Ui,
         [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
-            if (arguments.value(u"toggle"_s).toBool()) {
+            if (arguments.value(u"screenshots"_s).toBool()) {
+                const QString keyword = screenshotKeyword();
+                if (keyword.isEmpty()) {
+                    m_messages->showNotification(tr("截图历史暂不可用"),
+                        tr("请启用截图插件，并在“剪贴板”中确认截图历史关键词。"));
+                } else {
+                    m_launcher->setScope(Launcher::All);
+                    showLauncher(keyword + u' ');
+                }
+            } else if (arguments.value(u"toggle"_s).toBool()) {
                 beginTrigger(TriggerSource::Command, ::GetTickCount64());
                 toggleLauncher();
             } else {
+                if (arguments.value(u"scope"_s).toString() == u"content"_s)
+                    m_launcher->setScope(Launcher::Content);
                 showLauncher(arguments.value(u"text"_s).toString().left(1000));
             }
+            done({});
+        }});
+    tools.push_back({u"show_clipboard"_s, plugin::Permission::Ui,
+        [this](const QString&, const QString&, const QJsonObject&, std::function<void(mcp::ToolResult)> done) {
+            showClipboard();
             done({});
         }});
     // 识别文字并翻译 (GitHub #191): a translate plugin's answer to the
@@ -723,7 +745,7 @@ void App::setUpAppTools()
     // one asked first (where it is set up, or switched on), or at the
     // official one's entry in the library when there is none.
     tools.push_back({u"translate_text"_s, plugin::Permission::Ui,
-        [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+        [this](const QString& caller, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
             std::vector<plugin::Catalog::Translator> installed;
             if (m_pluginHost)
                 installed = m_pluginHost->catalog().translators();
@@ -753,24 +775,121 @@ void App::setUpAppTools()
             }
             // `dictionary`: what the translator's dictionary says of the text too, for a
             // bubble that shows it under the translation (the gestures' 划词翻译, #731).
+            // `target`: optional 2-letter language code ("zh", "en", "ja", ...) to override auto.
+            const QString target = arguments.value(u"target"_s).toString().trimmed().toLower();
+            const QString token = arguments.value(u"previewToken"_s).toString();
+            std::function<void(const QString&)> preview;
+            if (!token.isEmpty() && token.size() <= 64) {
+                preview = [send = m_pluginHost->notifier(caller, u"translationPreview"_s), token](const QString& prefix) {
+                    send({{u"token"_s, token}, {u"text"_s, prefix}});
+                };
+            }
             plugin::translateText(
-                *m_pluginHost, text, [done](const QJsonObject& answer) { done({answer}); }, arguments.value(u"dictionary"_s).toBool());
+                *m_pluginHost, text, [done](const QJsonObject& answer) { done({answer}); },
+                arguments.value(u"dictionary"_s).toBool(), target == u"auto"_s ? QString() : target, std::move(preview));
         }});
-    // 识别文字并网页搜索: Win顺's default web search.
+    // 识别文字并网页搜索 / 语音指定站点搜索: Win顺's default or named web search.
     tools.push_back({u"web_search"_s, plugin::Permission::WinshunOpen,
         [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
-            const QString text = arguments.value(u"text"_s).toString().simplified().left(1000);
+            const QString text = arguments.value(u"text"_s).toString().simplified();
+            const QString site = arguments.value(u"site"_s).toString().simplified().left(100);
             if (text.isEmpty()) {
                 done(toolError(u"text is empty"_s));
                 return;
             }
-            if (!openWebSearch(text)) {
+            const bool truncated = arguments.value(u"truncated"_s).toBool();
+            const voicematch::WebSearchResolution res = voicematch::resolveWebSearch(activeWebShortcuts(), site, text, truncated);
+            if (res.status == voicematch::WebSearchResolution::Status::Ok) {
+                openBrowserUrl(res.url);
+                done({QJsonObject {{u"ok"_s, true}, {u"siteName"_s, res.siteName}, {u"url"_s, res.url}}});
+                return;
+            }
+            if (res.status == voicematch::WebSearchResolution::Status::UnknownSite) {
                 if (m_messages)
-                    m_messages->showNotification(tr("网页搜索插件未启用"),
-                        tr("请在设置 → 插件中安装并启用网页搜索，并添加要搜索的网站。"), [this] { showWebSettings(); });
-                done(toolError(tr("网页搜索插件未启用或没有可用的网站，请在设置 → 插件中安装并启用网页搜索")));
-            } else
-                done({});
+                    m_messages->showNotification(tr("网页搜索中未找到“%1”").arg(site),
+                        tr("点击打开网页搜索设置，添加这个网站后就能直接语音搜索。"), [this] { showWebSettings(); });
+                done({QJsonObject {{u"ok"_s, false}, {u"state"_s, u"unknown_site"_s}, {u"site"_s, site}}});
+                return;
+            }
+            if (m_messages)
+                m_messages->showNotification(tr("网页搜索插件未启用"),
+                    tr("请在设置 → 插件中安装并启用网页搜索，并添加要搜索的网站。"), [this] { showWebSettings(); });
+            done(toolError(tr("网页搜索插件未启用或没有可用的网站，请在设置 → 插件中安装并启用网页搜索")));
+        }});
+    // Open a trusted user app (Start Menu, Store/MSIX, desktop shortcut, portable
+    // software folder, user alias), favorite (folder/file/app/web link), or
+    // configured website home page for official plugins (e.g. voice commands).
+    tools.push_back({u"open_target"_s, plugin::Permission::WinshunOpen,
+        [this](const QString& pluginId, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+            if (!plugin::officialPluginId(pluginId)) {
+                done(toolError(u"open_target is restricted to official WinShun plugins"_s));
+                return;
+            }
+            const QString query = arguments.value(u"query"_s).toString().simplified().left(200);
+            if (query.isEmpty()) {
+                done(toolError(u"query is empty"_s));
+                return;
+            }
+            const std::shared_ptr<const AppList> appsPtr = m_apps ? m_apps->apps() : nullptr;
+            const AppList emptyApps;
+            const FavoriteList emptyFavs;
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            const QStringList history = m_history ? m_history->ranked(query, now) : QStringList {};
+            const History::Affinities affinities = m_history ? m_history->affinities(query, now) : History::Affinities {};
+            const voicematch::LaunchTarget match = voicematch::resolveLaunchTarget(
+                query, appsPtr ? *appsPtr : emptyApps, m_favorites ? m_favorites->items() : emptyFavs,
+                activeWebShortcuts(), history, affinities);
+
+            if (match.status == voicematch::LaunchTarget::Status::Ambiguous) {
+                done({QJsonObject {{u"ok"_s, false}, {u"state"_s, u"ambiguous"_s}}});
+                return;
+            }
+            if (match.status != voicematch::LaunchTarget::Status::Matched
+                || (match.kind != voicematch::LaunchTarget::Kind::DefaultBrowser && match.target.isEmpty())) {
+                done({QJsonObject {{u"ok"_s, false}, {u"state"_s, u"not_found"_s}}});
+                return;
+            }
+
+            QString kindStr = u"app"_s;
+            QString displayName = match.displayName;
+            switch (match.kind) {
+            case voicematch::LaunchTarget::Kind::App:
+            case voicematch::LaunchTarget::Kind::FavoriteApp:
+                kindStr = u"app"_s;
+                shell::launchApp(match.target, false);
+                break;
+            case voicematch::LaunchTarget::Kind::FavoriteFolder:
+            case voicematch::LaunchTarget::Kind::FavoriteFile:
+                kindStr = match.kind == voicematch::LaunchTarget::Kind::FavoriteFolder ? u"folder"_s : u"file"_s;
+                shell::open(match.target, false);
+                break;
+            case voicematch::LaunchTarget::Kind::WebPage:
+                kindStr = u"web"_s;
+                openBrowserUrl(match.target);
+                break;
+            case voicematch::LaunchTarget::Kind::DefaultBrowser: {
+                QString browser = m_settings.webBrowser;
+                if (browser.isEmpty() || !QFileInfo::exists(browser))
+                    browser = shell::defaultBrowserProgram();
+                if (browser.isEmpty()) {
+                    done({QJsonObject {{u"ok"_s, false}, {u"state"_s, u"not_found"_s}}});
+                    return;
+                }
+                kindStr = u"browser"_s;
+                displayName = shell::browserDisplayName(browser);
+                if (displayName.isEmpty())
+                    displayName = QCoreApplication::translate("ws::SettingsEditor", "默认浏览器");
+                shell::launchApp(browser, false);
+                break;
+            }
+            case voicematch::LaunchTarget::Kind::None:
+                done({QJsonObject {{u"ok"_s, false}, {u"state"_s, u"not_found"_s}}});
+                return;
+            }
+            if (match.recordHistory && m_settings.recordHistory && m_history)
+                m_history->record(match.target, query, now);
+            done({QJsonObject {{u"ok"_s, true}, {u"state"_s, u"opened"_s}, {u"kind"_s, kindStr},
+                {u"name"_s, displayName}}});
         }});
     // Shut down, restart, sleep or hibernate the computer (system:power, 0.41.0;
     // the gestures plugin): `action` is shutdown, restart, sleep or hibernate.
@@ -1033,6 +1152,158 @@ void App::setUpAppTools()
             const QJsonObject result = m_pluginUi->closeWindow(pluginId, arguments, &error);
             done(error.isEmpty() ? mcp::ToolResult {result} : toolError(error));
         }});
+    // Export WinShun-diagnostics.zip and reveal it in Explorer (ui permission,
+    // used by voice commands when a user reports a bug or asks for diagnostic logs).
+    tools.push_back({u"export_diagnostics"_s, plugin::Permission::Ui,
+        [this](const QString&, const QString&, const QJsonObject&, std::function<void(mcp::ToolResult)> done) {
+            exportDiagnostics([done = std::move(done)](const QString& error) mutable {
+                done(error.isEmpty() ? mcp::ToolResult {QJsonObject {{u"ok"_s, true}}} : toolError(error));
+            });
+        }});
+    // Open WinShun's settings window, jumping to a named page, option row, or plugin card.
+    tools.push_back({u"open_settings"_s, plugin::Permission::Ui,
+        [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+            const QString page = arguments.value(u"page"_s).toString().trimmed();
+            const QString row = arguments.value(u"row"_s).toString().trimmed();
+            if (!row.isEmpty()) {
+                const QString targetPage = (page.isEmpty() || page.startsWith(u"option/"_s) || page.startsWith(u"plugin/"_s))
+                    ? u"general"_s
+                    : page;
+                showSettings([targetPage, row](QQuickWindow* window) {
+                    QMetaObject::invokeMethod(window, "showSetting",
+                        Q_ARG(QVariant, targetPage), Q_ARG(QVariant, -1), Q_ARG(QVariant, row));
+                });
+            } else if (page.isEmpty()) {
+                showSettings();
+            } else {
+                showSettingsAt(winshunuri::parse(u"winshun://settings/"_s + page));
+            }
+            done({QJsonObject {{u"ok"_s, true}}});
+        }});
+    // Trigger one of WinShun's built-in system switches (bluetooth, wlan,
+    // keep-awake, theme, hidden-files, file-extensions, volume).
+    tools.push_back({u"system_switch"_s, plugin::Permission::SystemSettings,
+        [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+            if (!m_switches) {
+                done(toolError(u"System switches are not available"_s));
+                return;
+            }
+            const QString id = arguments.value(u"id"_s).toString();
+            const QString action = arguments.value(u"action"_s).toString(u"toggle"_s);
+            const int value = arguments.value(u"value"_s).toInt();
+            SwitchIntent intent;
+            if (action == u"on")
+                intent.kind = SwitchIntent::Kind::On;
+            else if (action == u"off")
+                intent.kind = SwitchIntent::Kind::Off;
+            else if (action == u"set") {
+                intent.kind = SwitchIntent::Kind::SetLevel;
+                intent.value = value;
+            } else if (action == u"step") {
+                intent.kind = SwitchIntent::Kind::StepLevel;
+                intent.value = value;
+            } else if (action == u"toggle") {
+                intent.kind = SwitchIntent::Kind::Toggle;
+            } else {
+                done(toolError(u"action must be on, off, toggle, set or step"_s));
+                return;
+            }
+            const Switches::Outcome outcome = m_switches->apply(id, intent);
+            const bool ok = outcome == Switches::Outcome::Started || outcome == Switches::Outcome::Already
+                || outcome == Switches::Outcome::Waiting;
+            done({QJsonObject {{u"ok"_s, ok}, {u"outcome"_s, static_cast<int>(outcome)}}});
+        }});
+    // Toggle a safe WinShun feature setting (official plugins only, validated
+    // through AiSettings; privacy-widening or AlwaysAsk options open Settings
+    // for explicit user confirmation instead of flipping silently).
+    tools.push_back({u"set_setting"_s, plugin::Permission::Ui,
+        [this](const QString& pluginId, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+            if (!plugin::officialPluginId(pluginId)) {
+                done(toolError(u"set_setting is restricted to official WinShun plugins"_s));
+                return;
+            }
+            const QString key = arguments.value(u"key"_s).toString().trimmed();
+            const QJsonValue value = arguments.value(u"value"_s);
+            const aisettings::Entry* entry = aisettings::find(key);
+            if (!entry || !entry->writable()) {
+                done(toolError(u"Unknown or read-only setting: "_s + key));
+                return;
+            }
+            const QJsonArray changes {QJsonObject {{u"key"_s, entry->key}, {u"value"_s, value}}};
+            const aisettings::Plan plan = aisettings::makePlan(aiState(), changes, aiEnv());
+            if (!plan.problems.isEmpty()) {
+                done(toolError(plan.problems.join(u"; "_s)));
+                return;
+            }
+            if (plan.askAlways()) {
+                showSettingsAt(winshunuri::parse(u"winshun://settings/option/"_s + entry->key));
+                done({QJsonObject {{u"ok"_s, false}, {u"needsConfirm"_s, true}, {u"title"_s, entry->titleText()}}});
+                return;
+            }
+            std::vector<std::pair<const aisettings::Entry*, QJsonValue>> rollback;
+            for (const aisettings::Item& item : plan.items) {
+                if (item.changed)
+                    rollback.emplace_back(item.entry, item.oldValue);
+            }
+            if (rollback.empty()) {
+                done({QJsonObject {{u"ok"_s, true}, {u"changed"_s, false}, {u"title"_s, entry->titleText()}}});
+                return;
+            }
+            const AiApplyReport report = applyAiState(plan.result, rollback, false);
+            if (!report.failed.isEmpty()) {
+                done({QJsonObject {{u"ok"_s, false}, {u"title"_s, entry->titleText()},
+                    {u"error"_s, report.failed.begin()->shown}}});
+                return;
+            }
+            done({QJsonObject {{u"ok"_s, true}, {u"changed"_s, true}, {u"title"_s, entry->titleText()},
+                {u"explorerRestart"_s, report.explorerRestart}}});
+        }});
+    // Enable or disable an installed WinShun plugin (official plugins only;
+    // refuses to disable the calling plugin silently or bypass third-party
+    // permission confirmation).
+    tools.push_back({u"toggle_plugin"_s, plugin::Permission::Ui,
+        [this](const QString& pluginId, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+            if (!plugin::officialPluginId(pluginId)) {
+                done(toolError(u"toggle_plugin is restricted to official WinShun plugins"_s));
+                return;
+            }
+            const QString id = arguments.value(u"id"_s).toString().trimmed();
+            const bool enabled = arguments.value(u"enabled"_s).toBool();
+            if (!m_pluginHost) {
+                done(toolError(u"Plugin host is not available"_s));
+                return;
+            }
+            const plugin::Entry* e = m_pluginHost->catalog().find(id);
+            if (!e || !e->manifest) {
+                showSettings([id](QQuickWindow* window) {
+                    QMetaObject::invokeMethod(window, "showPluginLibrary", Q_ARG(QVariant, QVariant(id)));
+                });
+                done({QJsonObject {{u"ok"_s, false}, {u"missing"_s, true}}});
+                return;
+            }
+            const QString name = e->manifest->name.pick(m_language);
+            if (id == pluginId && !enabled) {
+                showPluginSettings(id);
+                done({QJsonObject {{u"ok"_s, false}, {u"needsConfirm"_s, true}, {u"name"_s, name}}});
+                return;
+            }
+            if (enabled && !plugin::officialPluginId(id)) {
+                const PluginConfig* cfg = m_settings.plugin(id);
+                const QStringList confirmed = cfg ? cfg->confirmed : QStringList();
+                if (confirmed.isEmpty() || !plugin::install::unconfirmed(*e->manifest, confirmed).isEmpty()) {
+                    showPluginSettings(id);
+                    done({QJsonObject {{u"ok"_s, false}, {u"needsConfirm"_s, true}, {u"name"_s, name}}});
+                    return;
+                }
+            }
+            Settings next = m_settings;
+            next.pluginConfig(id).enabled = enabled;
+            next.save();
+            settingsEdited(next);
+            if (m_settingsEditor)
+                m_settingsEditor->setSettings(m_settings);
+            done({QJsonObject {{u"ok"_s, true}, {u"id"_s, id}, {u"name"_s, name}, {u"enabled"_s, enabled}}});
+        }});
     m_pluginHost->setAppTools(std::move(tools));
 }
 
@@ -1055,7 +1326,14 @@ void App::createPluginHost()
     const QString dataDir = Settings::dataDir();
     const QString appDir = QDir::toNativeSeparators(QCoreApplication::applicationDirPath());
     plugin::Host::Options options;
-    options.userPluginDir = dataDir + u"\\plugins"_s;
+    options.userPluginDir = QDir::toNativeSeparators(pluginstorage::folder(dataDir));
+    if (options.userPluginDir.isEmpty()) {
+        qWarning("Plugin storage unavailable: catalog disabled");
+        diagnostics::record(u"plugin-storage-unavailable"_s, {});
+        setPluginRecoveryState(tr("插件存储位置不可用。请检查磁盘连接和文件夹权限，然后重启 Win顺。"), false);
+        return;
+    }
+    options.profileDir = dataDir;
     if (QFileInfo::exists(appDir + u"\\plugins"_s))
         options.bundledPluginDir = appDir + u"\\plugins"_s;
     options.maxResident = m_settings.pluginMaxResident; // the user's cap on resident plugins, 0 for none (GitHub #252)
@@ -1079,13 +1357,13 @@ void App::createPluginHost()
     m_pluginsUpdatedAtStart = static_cast<int>(
         std::ranges::count_if(applied, [](const plugin::updates::Applied& a) { return !a.dropped && a.error.isEmpty(); }));
     m_pluginHost = std::make_unique<plugin::Host>(options);
-    m_pluginKeyRelay = std::make_unique<PluginHotkeys>([this](const QString& owner, const QString& key) {
+    m_pluginKeyRelay = std::make_unique<PluginHotkeys>([this](const QString& owner, const QString& key, quint64 pressedAt) {
         if (owner == kCommandKeysOwner)
             commandHotkey(key);
         else if (owner == kFavoriteKeysOwner)
             favoriteHotkey(key);
         else
-            m_pluginHost->notify(owner, u"hotkey"_s, {{u"key"_s, key}}, true);
+            notifyPluginHotkey(owner, key, pressedAt);
     });
     {
         PluginUpdates::Options updateOptions;
@@ -1209,6 +1487,16 @@ void App::createPluginHost()
             return m_pluginUi && m_pluginUi->hasVisibleWindow(id);
         });
     }
+    const auto syncStatus = [this](const QString& id) {
+        if (id != u"winshun.sync" || !m_clipboard)
+            return;
+        const auto report = m_pluginHost->state(id).report;
+        const bool enabled = m_pluginHost->catalog().enabled(id);
+        m_clipboard->setSyncStatus(!enabled ? QString() : report ? report->text : tr("打开剪贴板同步"),
+            enabled && report && report->tone == u"ok", enabled && report ? report->badge : 0);
+    };
+    connect(m_pluginHost.get(), &plugin::Host::reportChanged, this, syncStatus);
+    connect(m_pluginHost.get(), &plugin::Host::stateChanged, this, syncStatus);
     connect(m_pluginHost.get(), &plugin::Host::stateChanged, this, [this](const QString& id) {
         if (!m_pluginHost->catalog().enabled(id)) {
             m_pluginKeyRelay->remove(id);
@@ -1300,7 +1588,20 @@ void App::createPluginHost()
                     }
                     if (!query.isEmpty()) {
                         m_launcher->openedFromToast(id);
-                        showLauncher(query);
+                        // Only a click on this transfer's notification may start
+                        // receiving. Merely typing/pasting a query never does.
+                        static const QRegularExpression receive(u"^\\S+ receive:([a-fA-F0-9-]{36})$"_s);
+                        static const QRegularExpression calendarOpen(u"^cal open(?::(\\d{4}-\\d{2}-\\d{2}))?$"_s);
+                        const auto match = receive.match(query);
+                        const auto calMatch = calendarOpen.match(query);
+                        if (id == u"winshun.sync" && match.hasMatch()) {
+                            showLauncher();
+                            m_launcher->runPluginCommand(id, u"sync"_s, u"receiveNotice"_s, match.captured(1), {});
+                        } else if (id == u"winshun.calendar" && calMatch.hasMatch()) {
+                            m_launcher->runPluginCommand(id, u"calendar"_s, u"open"_s, calMatch.captured(1), {});
+                        } else {
+                            showLauncher(query);
+                        }
                     }
                     m_launcher->applyPluginEffects(id, effects);
                 };
@@ -1349,7 +1650,7 @@ void App::createPluginHost()
 // turned on with its settings (MovedPlugins.h), fetched with the others.
 void App::moveCapture()
 {
-    if (!m_settings.captureEnabled || m_settings.plugin(moved::kCapture))
+    if (!m_pluginHost || !m_settings.captureEnabled || m_settings.plugin(moved::kCapture))
         return;
     if (!moved::moveCaptureSettings(Settings::filePath(), m_pluginHost->options().dataRoot)) {
         qWarning() << "Screenshot: its settings not moved to the plugin; tried again at the next start";
@@ -1382,16 +1683,28 @@ void App::installMovedPlugins()
 {
     if (!m_pluginHost || m_pluginRecoveryBusy)
         return;
-    const QStringList ids = moved::missing(m_pluginHost->catalog(), m_settings.plugins);
+    const plugin::Catalog& catalog = m_pluginHost->catalog();
+    const QString dataDir = Settings::dataDir();
+    const QStringList movedIds = moved::missing(catalog, m_settings.plugins);
+    const QStringList pendingAll = backupfiles::pendingLibraryPlugins(dataDir);
+    const QStringList restoredIds = moved::missingFrom(catalog, pendingAll);
+    if (restoredIds != pendingAll)
+        backupfiles::savePendingLibraryPlugins(dataDir, restoredIds);
+    QStringList ids = movedIds;
+    for (const QString& id : restoredIds) {
+        if (!ids.contains(id))
+            ids.push_back(id);
+    }
     if (ids.isEmpty()) {
         setPluginRecoveryState({});
         return;
     }
+    const bool fromBackupOnly = movedIds.isEmpty() && !restoredIds.isEmpty();
     QStringList names;
     for (const QString& id : ids)
         names.push_back(moved::name(id));
     setPluginRecoveryState(tr("正在从插件库恢复 %1。原来的设置和数据会保留。").arg(names.join(u"、"_s)), true);
-    qInfo().noquote() << "Plugins moved to the library, installing:" << ids.join(u", "_s);
+    qInfo().noquote() << "Official plugins missing, installing from library:" << ids.join(u", "_s);
     QStringList claimed; // not changed from the background meanwhile
     if (m_pluginUpdates) {
         for (const QString& id : ids) {
@@ -1399,45 +1712,53 @@ void App::installMovedPlugins()
                 claimed.push_back(id);
         }
     }
-    moved::install(ids, m_pluginHost->options().userPluginDir, m_language, [self = QPointer(this), claimed](const QList<moved::Outcome>& outcomes) {
-        if (!self)
-            return;
-        if (self->m_pluginUpdates) {
-            for (const QString& id : claimed)
-                self->m_pluginUpdates->release(id);
-        }
-        if (!self->m_pluginHost)
-            return;
-        QStringList installed;
-        QStringList failed;
-        for (const moved::Outcome& o : outcomes) {
-            if (o.error.isEmpty()) {
-                installed.push_back(o.name);
-                continue;
+    moved::install(ids, m_pluginHost->options().userPluginDir, m_language,
+        [self = QPointer(this), claimed, fromBackupOnly, dataDir](const QList<moved::Outcome>& outcomes) {
+            if (!self)
+                return;
+            if (self->m_pluginUpdates) {
+                for (const QString& id : claimed)
+                    self->m_pluginUpdates->release(id);
             }
-            qWarning().noquote() << "Plugin moved to the library, not installed:" << o.id << o.error;
-            failed.push_back(tr("%1：%2").arg(o.name, o.offline ? tr("网络连接失败") : o.error));
-        }
-        if (!installed.isEmpty()) {
-            self->m_pluginHost->catalog().scan();
-            self->applyPlugins(); // its settings
-            self->m_pluginHost->preload();
-            if (failed.isEmpty())
+            if (!self->m_pluginHost)
+                return;
+            QStringList installed;
+            QStringList failed;
+            for (const moved::Outcome& o : outcomes) {
+                if (o.error.isEmpty()) {
+                    installed.push_back(o.name);
+                    continue;
+                }
+                qWarning().noquote() << "Official plugin not installed from library:" << o.id << o.error;
+                failed.push_back(tr("%1：%2").arg(o.name, o.offline ? tr("网络连接失败") : o.error));
+            }
+            if (!installed.isEmpty()) {
+                self->m_pluginHost->catalog().scan();
+                self->applyPlugins(); // its settings
+                self->m_pluginHost->preload();
+            }
+            const QStringList pendingNow = backupfiles::pendingLibraryPlugins(dataDir);
+            const QStringList stillPending = moved::missingFrom(self->m_pluginHost->catalog(), pendingNow);
+            if (stillPending != pendingNow)
+                backupfiles::savePendingLibraryPlugins(dataDir, stillPending);
+            if (!installed.isEmpty() && failed.isEmpty()) {
                 self->m_messages->showNotification(tr("插件已从插件库装好"),
-                    tr("%1 不再随 Win顺 自带，已经从插件库为你装上，设置照旧。").arg(installed.join(u"、"_s)));
-        }
-        self->setPluginRecoveryState(failed.isEmpty() ? QString()
-            : tr("以下功能尚未恢复：%1。原来的设置和数据仍在，可以重试或从本地安装插件包。").arg(failed.join(u"；"_s)));
-        if (!failed.isEmpty())
-            self->m_messages->showNotification(tr("部分功能尚未恢复"), self->m_pluginRecoveryMessage, [self] {
-                if (!self)
-                    return;
-                self->showSettings([](QQuickWindow* window) {
-                    QMetaObject::invokeMethod(window, "showPage",
-                        Q_ARG(QVariant, window->property("pluginsPage")), Q_ARG(QVariant, QVariant(0)));
+                    fromBackupOnly
+                        ? tr("%1 已从插件库为你装上，原来的设置已恢复。").arg(installed.join(u"、"_s))
+                        : tr("%1 不再随 Win顺 自带，已经从插件库为你装上，设置照旧。").arg(installed.join(u"、"_s)));
+            }
+            self->setPluginRecoveryState(failed.isEmpty() ? QString()
+                : tr("以下功能尚未恢复：%1。原来的设置和数据仍在，可以重试或从本地安装插件包。").arg(failed.join(u"；"_s)));
+            if (!failed.isEmpty())
+                self->m_messages->showNotification(tr("部分功能尚未恢复"), self->m_pluginRecoveryMessage, [self] {
+                    if (!self)
+                        return;
+                    self->showSettings([](QQuickWindow* window) {
+                        QMetaObject::invokeMethod(window, "showPage",
+                            Q_ARG(QVariant, window->property("pluginsPage")), Q_ARG(QVariant, QVariant(0)));
+                    });
                 });
-            });
-    });
+        });
 }
 
 void App::applySwitches()
@@ -1483,7 +1804,7 @@ void App::applyOwnPlaces()
 {
     if (!m_places)
         return;
-    const QString logo = QCoreApplication::applicationFilePath();
+    const QString logo = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
     PlaceList own {settingsPlace(tr("Win顺 设置"), logo)};
     // Its pages and options (GitHub #601), found as a plugin's settings are: with a word for settings.
     std::ranges::move(aisettings::settingsPlaces(tr("Win顺 设置"), logo), std::back_inserter(own));
@@ -1526,7 +1847,12 @@ void App::pluginsChanged()
         m_clipboard->setLanSendAvailable(m_pluginHost->catalog().enabled(u"winshun.localsend"_s) && !update, update);
     shellmenu::applyLanSend(m_pluginHost->catalog().enabled(u"winshun.localsend"_s) && !update);
     applyScreenshots();
-    if (!m_pluginRecoveryBusy && moved::missing(m_pluginHost->catalog(), m_settings.plugins).isEmpty())
+    const QString dataDir = Settings::dataDir();
+    const QStringList pendingAll = backupfiles::pendingLibraryPlugins(dataDir);
+    const QStringList pendingMissing = moved::missingFrom(m_pluginHost->catalog(), pendingAll);
+    if (pendingMissing != pendingAll)
+        backupfiles::savePendingLibraryPlugins(dataDir, pendingMissing);
+    if (!m_pluginRecoveryBusy && moved::missing(m_pluginHost->catalog(), m_settings.plugins).isEmpty() && pendingMissing.isEmpty())
         setPluginRecoveryState({});
 }
 

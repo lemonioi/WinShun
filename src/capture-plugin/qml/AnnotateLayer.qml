@@ -86,7 +86,9 @@ Item {
         readonly property bool leftRoom: over.barRect.x - over.hintGap - width >= over.margin
 
         allowed: over.home && over.toolbarShown && !over.keyHintsShowing
-        words: qsTr("再按一次关掉 · 滚轮或 [ ] 改粗细 · H 隐藏工具条")
+        clickable: true
+        words: visible && over.annot?.panel.sizes !== undefined ? qsTr("点数字选字号 · 点箭头看更多 · 滚轮微调")
+                                                               : qsTr("再按一次关掉 · 滚轮或 [ ] 改粗细 · H 隐藏工具条")
         x: over.snap(leftRoom ? over.barRect.x - over.hintGap - width
                                : over.clampX(over.barRect.x + over.barRect.width - width, width))
         y: over.snap(leftRoom ? over.barRect.y + (over.barRect.height - height) / 2
@@ -117,14 +119,31 @@ Item {
         }
     }
 
-    // H hid the toolbar: where it was, a word on how to have it back.
+    // H hid the toolbar: where it was, a word on how to have it back (clicking brings it back; steps aside while drawing over it).
     FadeBar {
+        id: hiddenBar
+        objectName: "annotateToolbarHiddenHint"
+        readonly property bool gestureHits: {
+            if (!over.annot || !over.annot.gestureActive)
+                return false
+            const g = over.annot.gestureBounds
+            const gx = over.px(g.x)
+            const gy = over.py(g.y)
+            const gw = over.px(g.width)
+            const gh = over.py(g.height)
+            return gx < x + width && x < gx + gw && gy < y + height && y < gy + gh
+        }
         allowed: over.home
-        shown: over.home && over.session.toolbarHidden && !over.screenModel.adjusting
+        shown: over.home && over.session.toolbarHidden && !over.screenModel.adjusting && !gestureHits
+        clickable: true
         words: qsTr("按 H 显示工具条")
         x: over.snap(over.clampX(over.barRect.x + over.barRect.width - width, width))
         y: over.snap(over.clampY(over.toolbarSide === "below" ? over.barRect.y
                                                                  : over.barRect.y + over.barRect.height - height, height))
+        Accessible.role: Accessible.Button
+        Accessible.name: words
+        Accessible.onPressAction: over.session.toolbarHidden = false
+        onClicked: over.session.toolbarHidden = false
     }
 
     // The session's word for the user (screenModel.notice), on the side of
@@ -158,6 +177,7 @@ Item {
         property string words
         property bool shown: false
         property bool allowed: true
+        property bool clickable: false
 
         signal clicked()
 
@@ -165,6 +185,7 @@ Item {
         height: over.barHeight
         opacity: 0
         visible: opacity > 0 && allowed
+        enabled: shown && allowed
         Component.onCompleted: if (shown) opacity = 1
         onShownChanged: {
             if (shown) {
@@ -196,8 +217,11 @@ Item {
         MouseArea { // its presses stay with it, not on the picture beneath
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton | Qt.RightButton
-            cursorShape: Qt.ArrowCursor
-            onClicked: fade.clicked()
+            cursorShape: fade.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onClicked: (mouse) => {
+                if (mouse.button === Qt.LeftButton)
+                    fade.clicked()
+            }
         }
     }
 }

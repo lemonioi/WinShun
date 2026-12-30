@@ -467,7 +467,7 @@ struct LauncherSettingsProbe {
         };
 
         app.m_settings.shortcutAgain = u"close"_s;
-        app.m_settings.clearOnOpen = false;
+        app.m_settings.clearAfterMinutes = -1;
         // Opened as the tray opens it: no word about a shortcut that did not open it.
         app.showLauncher();
         pump(900);
@@ -548,7 +548,7 @@ struct LauncherSettingsProbe {
             ::SendInput(1, &input, sizeof(INPUT));
         };
 
-        app.m_settings.clearOnOpen = false;
+        app.m_settings.clearAfterMinutes = -1;
         app.showLauncher(u"dragprobe"_s); // the caller's file (--idle-open-index <its folder>)
         wait.restart();
         while (rows() == 0 && wait.elapsed() < 15000)
@@ -671,6 +671,8 @@ struct LauncherSettingsProbe {
             app.m_placement->togglePanelFill();
             pump(300);
             check("F11: fills the work area", filling());
+            if (animated)
+                check("the filled panel draws", app.m_window->grabWindow().save(output.filePath(u"panel-filled.png"_s)));
             close();
 
             for (const bool byHotkey : {false, true}) {
@@ -695,6 +697,12 @@ struct LauncherSettingsProbe {
 
             open(true);
             check("opened after that: at its own size", windowShown(app.m_window) && ownSize() && frame().size() == own.size());
+            if (!animated) {
+                app.m_window->resize(app.m_window->minimumSize());
+                pump(300);
+                check("the smallest panel draws", app.m_window->size() == app.m_window->minimumSize()
+                    && app.m_window->grabWindow().save(output.filePath(u"panel-small.png"_s)));
+            }
             close();
         }
 
@@ -709,6 +717,11 @@ struct LauncherSettingsProbe {
 bool checkDragRefresh(App& app, const QStringList&, const QDir& output)
 {
     return LauncherSettingsProbe::runDragRefresh(app, output);
+}
+
+bool checkPanelFill(App& app, const QDir& output)
+{
+    return LauncherSettingsProbe::runPanelFill(app, output);
 }
 
 bool checkExpandHint(App& app, const QStringList&, const QDir& output)

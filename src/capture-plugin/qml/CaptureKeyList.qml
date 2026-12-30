@@ -15,6 +15,7 @@ QtObject {
     // editor has a use of its own for it (pinEditFinishes; the default E is the ellipse).
     property bool pin: false
     property bool hangable: false // the 晾衣绳 is on: its key is in the list
+    property bool fromLine: false // opened from 晾衣绳: hang updates that card in place
     property bool collageable: true // 加入拼图 can be done here (#802): its key is in the list
     property string pinEditKey: ""
     property bool pinEditFinishes: false
@@ -57,7 +58,8 @@ QtObject {
                                                           : qsTranslate("AnnotateToolbar", "另存为：选择保存位置")] : [],
              annot && annot.pinKeyText.length > 0 ? [annot.pinKeyText, qsTranslate("AnnotateToolbar", "贴图")] : [],
              hangable && annot && annot.hangKeyText.length > 0
-                 ? [annot.hangKeyText, qsTranslate("AnnotateToolbar", "挂到晾衣绳：挂在屏幕顶部，不改剪贴板")] : [],
+                 ? [annot.hangKeyText, fromLine ? qsTranslate("AnnotateToolbar", "更新回晾衣绳：替换绳上原图，保留位置、固定状态和标注，不改剪贴板")
+                                                : qsTranslate("AnnotateToolbar", "挂到晾衣绳：挂在屏幕顶部，不改剪贴板")] : [],
              collageable && annot && annot.collageKeyText.length > 0
                  ? [annot.collageKeyText, qsTranslate("AnnotateToolbar", "加入拼图：和别的截图、贴图排成一张，不改剪贴板")] : [])
     readonly property var overlayRows: [
@@ -73,10 +75,12 @@ QtObject {
         qsTr("框选 / 调选区时按住空格"), qsTr("选框保持大小，跟着鼠标走；松开空格，接着从新位置拉大小"),
         "F", qsTr("框选前按预设尺寸或比例框选；框选后输入尺寸、锁定比例、选预设"),
         "H", qsTranslate("AnnotateToolbar", "隐藏 / 显示工具条"),
+        qsTr("拖工具条左侧或空白处"), qsTr("把工具条移开，避免挡住要标注的位置"),
         "?、F1", qsTranslate("AnnotateToolbar", "显示 / 隐藏屏幕角落的快捷键提示（只管这次截图）"),
         "C、Shift", qsTranslate("AnnotateToolbar", "复制颜色并结束截图；单按 Shift 换颜色格式（HEX 带或不带 #、RGB、HSL）"),
         "Shift+C", qsTranslate("AnnotateToolbar", "识别选区里的文字并复制"),
         "Shift+F", qsTranslate("AnnotateToolbar", "识别选区里的公式，转成 LaTeX、Word 公式等"),
+        "Shift+T", qsTr("截图翻译：在原位置直接显示译文，可悬停对照或切换目标语言"),
         "R / Shift+R", qsTranslate("AnnotateToolbar", "恢复最近选区：向前 / 向后循环，最多 10 个；使用当前画面"),
         ",  .", qsTranslate("AnnotateToolbar", "翻看之前截图时的画面（整屏、选区和标注），. 往回翻"),
         "Q", qsTranslate("AnnotateToolbar", "识别选区里的二维码"),
@@ -116,6 +120,7 @@ QtObject {
         qsTr("拖顶边的小条"), qsTr("沿屏幕顶边左右挪开；点一下展开"),
         qsTr("右键、菜单键"), qsTr("贴图菜单：另存为、置顶、鼠标穿透、关闭其他等"),
         "Tab", qsTr("截图翻译的贴图：看原文 / 看译文"),
+        "Shift+T", qsTr("原位翻译贴图里的文字"),
         "Ctrl+A", qsTr("全选已识别的文字"),
         "Esc", qsTr("取消选中文字或退出选择文字（关闭贴图的键改了也是）"),
         qsTr("按住 Alt 拖动"), qsTr("文字上也可直接移动贴图"),

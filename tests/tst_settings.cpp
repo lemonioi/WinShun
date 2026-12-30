@@ -74,6 +74,23 @@ private slots:
         QCOMPARE(ws::Settings::resolveLanguage(u"unknown"_s), ws::Settings::resolveLanguage(u"system"_s));
     }
 
+    void traditionalChineseLanguagePreference()
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+        ws::Settings settings;
+        settings.load();
+        settings.language = u"zh_TW"_s;
+        QVERIFY(settings.saveChecked());
+        ws::Settings restored;
+        restored.load();
+        QCOMPARE(restored.language, u"zh_TW"_s);
+        QCOMPARE(ws::Settings::resolveLanguage(restored.language), u"zh_TW"_s);
+        QCOMPARE(ws::Settings::resolveLanguage(u"zh-Hant"_s), u"zh_TW"_s);
+        QCOMPARE(ws::Settings::resolveLanguage(u"zh-tw"_s), u"zh_TW"_s);
+    }
+
     // Held by another program as it is read: not a new install, and what is
     // saved later does not put the defaults over it.
     void heldFileIsNotANewInstall()
@@ -1718,6 +1735,25 @@ private slots:
         ini.sync();
         restored.load();
         QCOMPARE(restored.fileManager, u"rustyfiles"_s);
+
+        settings.fileManager = u"tessoa"_s;
+        settings.save();
+        restored.load();
+        QCOMPARE(restored.fileManager, u"tessoa"_s);
+        ini.setValue(u"Launcher/FileManager"_s, u" Tessoa "_s);
+        ini.sync();
+        restored.load();
+        QCOMPARE(restored.fileManager, u"tessoa"_s);
+        ini.setValue(u"Launcher/FileManager"_s, u"unknown"_s);
+        ini.sync();
+        restored.load();
+        QCOMPARE(restored.fileManager, u"explorer"_s);
+
+        QVERIFY(!restored.openInOriginTab);
+        settings.openInOriginTab = true;
+        settings.save();
+        restored.load();
+        QVERIFY(restored.openInOriginTab);
     }
 
     void everythingCompat() // GitHub #40: off unless asked for, kept once on
@@ -2954,7 +2990,9 @@ private slots:
         QVERIFY(!fresh.doubleClickToOpen);
         QVERIFY(!fresh.clickPreviews);
         QVERIFY(!fresh.defaultSystemMenu);
-        QVERIFY(!fresh.favoriteTiles);
+        QCOMPARE(fresh.favoriteStyle, u"list"_s);
+        QVERIFY(!fresh.favoriteTiles());
+        QVERIFY(!fresh.favoriteIconsOnly());
         QCOMPARE(fresh.favoriteTileLines, 3);
         QVERIFY(fresh.pinnedOnTop);
         QVERIFY(!fresh.keepPinned);
@@ -2976,7 +3014,7 @@ private slots:
             s.doubleClickToOpen = true;
             s.clickPreviews = true;
             s.defaultSystemMenu = true;
-            s.favoriteTiles = true;
+            s.favoriteStyle = u"icons"_s;
             s.favoriteTileLines = 6;
             s.pinnedOnTop = false;
             s.keepPinned = true;
@@ -2997,7 +3035,9 @@ private slots:
             QVERIFY(back.doubleClickToOpen);
             QVERIFY(back.clickPreviews);
             QVERIFY(back.defaultSystemMenu);
-            QVERIFY(back.favoriteTiles);
+            QCOMPARE(back.favoriteStyle, u"icons"_s);
+            QVERIFY(back.favoriteTiles());
+            QVERIFY(back.favoriteIconsOnly());
             QCOMPARE(back.favoriteTileLines, 6);
             QVERIFY(!back.pinnedOnTop);
             QVERIFY(back.keepPinned);
@@ -3511,6 +3551,39 @@ private slots:
         }
     }
 
+    void dialogJumpShortcut()
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+        const QString path = settled(ws::Settings::filePath());
+        const QString key = u"Launcher/DialogJumpHotkey"_s;
+        const auto roundTrip = [&] {
+            ws::Settings settings;
+            settings.load();
+            settings.save();
+            return QSettings(settled(path), QSettings::IniFormat).value(key).toString();
+        };
+        QCOMPARE(roundTrip(), u"Ctrl+G"_s);
+        ws::Settings settings;
+        settings.hotkey = u"Ctrl+Q"_s;
+        QVERIFY(settings.dialogJumpHotkeyTaken(u"control+q"_s));
+        QVERIFY(settings.dialogJumpHotkeyTaken(settings.previewHotkey));
+        QVERIFY(settings.dialogJumpHotkeyTaken(u"Ctrl+1"_s));
+        QVERIFY(!settings.dialogJumpHotkeyTaken(u"Ctrl+G"_s)); // clipboard group search is local
+        {
+            QSettings ini(path, QSettings::IniFormat);
+            ini.setValue(u"Launcher/DialogJump"_s, false);
+            ini.setValue(key, u"Ctrl+Q"_s);
+        }
+        QCOMPARE(roundTrip(), u"Ctrl+Q"_s);
+        QVERIFY(!QSettings(path, QSettings::IniFormat).value(u"Launcher/DialogJump"_s).toBool());
+        for (const auto& invalid : {u""_s, u"A"_s, u"Shift+A"_s, u"Ctrl+V"_s, u"Alt+F4"_s, u"Alt+B"_s, u"Ctrl+Q+G"_s}) {
+            QSettings(path, QSettings::IniFormat).setValue(key, invalid);
+            QCOMPARE(roundTrip(), u"Ctrl+G"_s);
+        }
+    }
+
     // GitHub #438: dialog bar empty-query sources default all on, persist
     // selectively (including all off), and default on when upgrading old INIs.
     void dialogBarSuggestionSourcesPreference()
@@ -3596,6 +3669,136 @@ private slots:
         ws::Settings recovered;
         recovered.load();
         QVERIFY(recovered.hoverTipsInterface && recovered.hoverTipsActions && recovered.hoverTipsPaths);
+    }
+
+    // GitHub #874: idle timeout for clearing the search box on reopen, legacy
+    // Launcher/ClearOnOpen migration, clamping, and wall-clock elapsed boundary.
+    void clearAfterMinutesPreferenceAndTrigger()
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+
+        ws::Settings fresh;
+        fresh.load();
+        QCOMPARE(fresh.clearAfterMinutes, -1);
+
+        // Save 10 minutes -> persists new key and keeps legacy ClearOnOpen=false.
+        fresh.clearAfterMinutes = 10;
+        QVERIFY(fresh.saveChecked());
+        ws::Settings loaded;
+        loaded.load();
+        QCOMPARE(loaded.clearAfterMinutes, 10);
+        {
+            QSettings raw(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            QCOMPARE(raw.value(u"Launcher/ClearAfterMinutes"_s).toInt(), 10);
+            QCOMPARE(raw.value(u"Launcher/ClearOnOpen"_s).toBool(), false);
+        }
+
+        // Save 0 (every opening) -> legacy ClearOnOpen stays true.
+        loaded.clearAfterMinutes = 0;
+        QVERIFY(loaded.saveChecked());
+        {
+            QSettings raw(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            QCOMPARE(raw.value(u"Launcher/ClearAfterMinutes"_s).toInt(), 0);
+            QCOMPARE(raw.value(u"Launcher/ClearOnOpen"_s).toBool(), true);
+        }
+
+        // Out-of-range hand edits clamp cleanly to [-1, 1440].
+        {
+            QSettings raw(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            raw.setValue(u"Launcher/ClearAfterMinutes"_s, 9999);
+            raw.sync();
+        }
+        ws::Settings high;
+        high.load();
+        QCOMPARE(high.clearAfterMinutes, 1440);
+        {
+            QSettings raw(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            raw.setValue(u"Launcher/ClearAfterMinutes"_s, -5);
+            raw.sync();
+        }
+        ws::Settings low;
+        low.load();
+        QCOMPARE(low.clearAfterMinutes, -1);
+
+        // Legacy profile with only Launcher/ClearOnOpen=true migrates to 0 (every opening).
+        QTemporaryDir legacyOn;
+        QVERIFY(legacyOn.isValid());
+        ws::Settings::useProfile(legacyOn.path());
+        {
+            QSettings raw(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            raw.setValue(u"Launcher/ClearOnOpen"_s, true);
+            raw.sync();
+        }
+        ws::Settings migrated;
+        migrated.load();
+        QCOMPARE(migrated.clearAfterMinutes, 0);
+
+        // Trigger boundaries (wall-clock ms so sleep/hibernate counts as idle).
+        constexpr qint64 t0 = 1'700'000'000'000LL;
+        QVERIFY(!ws::Settings::shouldClearSearchOnOpen(-1, t0, t0 + 86'400'000LL));
+        QVERIFY(ws::Settings::shouldClearSearchOnOpen(0, 0, t0));
+        QVERIFY(ws::Settings::shouldClearSearchOnOpen(0, t0, t0));
+        QVERIFY(!ws::Settings::shouldClearSearchOnOpen(10, 0, t0));
+        QVERIFY(!ws::Settings::shouldClearSearchOnOpen(10, t0, t0 + 10 * 60'000LL - 1));
+        QVERIFY(ws::Settings::shouldClearSearchOnOpen(10, t0, t0 + 10 * 60'000LL));
+        QVERIFY(ws::Settings::shouldClearSearchOnOpen(10, t0, t0 + 2 * 3600'000LL));
+        QVERIFY(!ws::Settings::shouldClearSearchOnOpen(10, t0, t0 - 60'000LL)); // clock moved backwards
+    }
+
+    void favoriteStyleMigratesLegacyFlagAndFallbacksCleanly()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ws::Settings::useProfile(dir.path());
+
+        // Legacy profile with only Results/FavoriteTiles=true migrates to "tiles".
+        {
+            QSettings raw(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            raw.setValue(u"Results/FavoriteTiles"_s, true);
+            raw.sync();
+        }
+        ws::Settings legacy;
+        legacy.load();
+        QCOMPARE(legacy.favoriteStyle, u"tiles"_s);
+        QVERIFY(legacy.favoriteTiles());
+        QVERIFY(!legacy.favoriteIconsOnly());
+
+        // Saving "icons" persists Results/FavoriteStyle=icons and keeps legacy FavoriteTiles=true.
+        legacy.favoriteStyle = u"icons"_s;
+        legacy.save();
+        {
+            QSettings raw(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            QCOMPARE(raw.value(u"Results/FavoriteStyle"_s).toString(), u"icons"_s);
+            QCOMPARE(raw.value(u"Results/FavoriteTiles"_s).toBool(), true);
+        }
+        ws::Settings icons;
+        icons.load();
+        QCOMPARE(icons.favoriteStyle, u"icons"_s);
+        QVERIFY(icons.favoriteTiles());
+        QVERIFY(icons.favoriteIconsOnly());
+
+        // Saving "list" sets legacy FavoriteTiles=false.
+        icons.favoriteStyle = u"list"_s;
+        icons.save();
+        {
+            QSettings raw(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            QCOMPARE(raw.value(u"Results/FavoriteStyle"_s).toString(), u"list"_s);
+            QCOMPARE(raw.value(u"Results/FavoriteTiles"_s).toBool(), false);
+        }
+
+        // Invalid value falls back to "list".
+        {
+            QSettings raw(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            raw.setValue(u"Results/FavoriteStyle"_s, u"grid"_s);
+            raw.sync();
+        }
+        ws::Settings bad;
+        bad.load();
+        QCOMPARE(bad.favoriteStyle, u"list"_s);
+        QVERIFY(!bad.favoriteTiles());
+        QVERIFY(!bad.favoriteIconsOnly());
     }
 };
 

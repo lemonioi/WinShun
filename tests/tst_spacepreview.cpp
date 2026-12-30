@@ -73,6 +73,22 @@ private slots:
         QCOMPARE(keys.key(kVkSpace, true, upOverFiles(), 6066), kSwallow);
     }
 
+    void anotherKeyCannotRenewALostRelease()
+    {
+        Keys keys;
+        QCOMPARE(keys.key(kVkSpace, true, onFiles(), 1000), kShow);
+        keys.frontChanged(); // Space came up while the hook was away.
+        QCOMPARE(keys.key(kVkEscape, true, upOverFiles(), 4000), kClose);
+        QCOMPARE(keys.key(kVkEscape, false, onFiles(), 4050), kSwallow);
+        QCOMPARE(keys.key(kVkSpace, true, onFiles(), 4200), kShow);
+
+        // An unseen Esc release likewise cannot make Esc inert in a new preview.
+        QCOMPARE(keys.key(kVkSpace, false, upOverFiles(), 4250), kSwallow);
+        QCOMPARE(keys.key(kVkEscape, true, upOverFiles(), 4400), kClose);
+        QCOMPARE(keys.key(kVkSpace, true, onFiles(), 7000), kShow);
+        QCOMPARE(keys.key(kVkEscape, true, upOverFiles(), 7100), kClose);
+    }
+
     void aSpaceAnywhereElse()
     {
         Keys keys;
@@ -381,6 +397,43 @@ private slots:
         QCOMPARE(keys.key(kVkOemPlus, true, noZoom, 3000), kPass);
         QCOMPARE(keys.key(kVkOemMinus, true, noZoom, 3010), kPass);
         QCOMPARE(keys.key('0', true, noZoom, 3020), kPass);
+    }
+
+    // GitHub #845: resolving the disk entry chosen in a file dialog's Shell view,
+    // including hidden extensions, type filters, and Details-view type names.
+    void dialogCandidatePicking()
+    {
+        const auto pick = [](QStringView name, QStringView type, const QStringList& filter,
+                              const std::vector<DialogCandidate>& candidates) -> QString {
+            const std::optional<DialogCandidate> chosen = pickDialogCandidate(name, type, filter, candidates);
+            return chosen ? chosen->path : QString();
+        };
+
+        // Single exact file or hidden-extension file or folder.
+        const DialogCandidate md {u"C:\\work\\notes.md"_s, u"notes.md"_s, u"notes.md"_s, u"MD 文件"_s, false};
+        const DialogCandidate pdfHidden {u"C:\\work\\report.pdf"_s, u"report.pdf"_s, u"report"_s, u"PDF 文档"_s, false};
+        const DialogCandidate docxHidden {u"C:\\work\\report.docx"_s, u"report.docx"_s, u"report"_s, u"Word 文档"_s, false};
+        const DialogCandidate folder {u"C:\\work\\report"_s, u"report"_s, u"report"_s, u"文件夹"_s, true};
+        const DialogCandidate shortcut {u"C:\\work\\MyDoc.lnk"_s, u"MyDoc.lnk"_s, u"MyDoc"_s, u"快捷方式"_s, false};
+
+        QCOMPARE(pick(u"notes.md", {}, {}, {md}), u"C:\\work\\notes.md"_s);
+        QCOMPARE(pick(u"report", {}, {}, {pdfHidden}), u"C:\\work\\report.pdf"_s);
+        QCOMPARE(pick(u"report", {}, {}, {folder}), u"C:\\work\\report"_s);
+        QCOMPARE(pick(u"MyDoc", {}, {}, {shortcut}), u"C:\\work\\MyDoc.lnk"_s);
+
+        // Two hidden-extension files: narrowed by the dialog's file-type filter.
+        QCOMPARE(pick(u"report", {}, {u"pdf"_s}, {pdfHidden, docxHidden}), u"C:\\work\\report.pdf"_s);
+
+        // Two hidden-extension files with *.*: narrowed by Details view's System.ItemTypeText.
+        QCOMPARE(pick(u"report", u"Word 文档", {}, {pdfHidden, docxHidden}), u"C:\\work\\report.docx"_s);
+
+        // Folder and hidden-extension file sharing a display name: filter keeps folders too,
+        // so type text distinguishes them; without type text, ambiguity refuses to guess.
+        QCOMPARE(pick(u"report", u"文件夹", {u"pdf"_s}, {folder, pdfHidden}), u"C:\\work\\report"_s);
+        QCOMPARE(pick(u"report", u"PDF 文档", {u"pdf"_s}, {folder, pdfHidden}), u"C:\\work\\report.pdf"_s);
+        QCOMPARE(pick(u"report", {}, {u"pdf"_s}, {folder, pdfHidden}), QString());
+        QCOMPARE(pick(u"report", {}, {}, {pdfHidden, docxHidden}), QString());
+        QCOMPARE(pick(u"missing", {}, {}, {md}), QString());
     }
 };
 

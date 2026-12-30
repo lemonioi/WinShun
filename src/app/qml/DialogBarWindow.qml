@@ -189,6 +189,7 @@ Window {
         window.bar.clearPreviewTextInteracted()
         window.bar.togglePreview(index)
         list.currentIndex = index
+        list.reveal(index)
         window.bar.chooseRow(index)
         pointerKeys.keysMoved()
     }
@@ -198,8 +199,10 @@ Window {
         spaceTogglesPreview = true
         previewHoverTimer.stop()
         window.bar.clearPreviewTextInteracted()
-        if (list.count > 0)
+        if (list.count > 0) {
             list.currentIndex = Math.max(0, Math.min(list.count - 1, list.currentIndex + delta))
+            list.reveal(list.currentIndex)
+        }
     }
 
     // The keys for a row (Enter, Ctrl+Enter, Tab, Ctrl+Shift+C, Ctrl+O, the
@@ -570,6 +573,8 @@ Window {
         function onPeekingChanged() {
             const at = window.bar.peeking ? -1 : window.rowUnderPointer()
             list.currentIndex = window.bar.peeking || list.count === 0 ? -1 : at >= 0 ? at : 0
+            if (list.currentIndex === 0 && at < 0)
+                list.reveal(0)
         }
         function onNumberPressed(number) { window.openNumber(number) }
         function onHeldKey(number, open) {
@@ -722,7 +727,8 @@ Window {
                                                                                    : qsTr("只搜这个文件夹，Ctrl+Shift+D 搜索整个电脑"))
                       : window.bar.quickView === DialogBar.FavoritesView ? qsTr("收藏 · 直接打字即可搜索")
                       : window.bar.quickView === DialogBar.RecentView ? qsTr("最近 · 直接打字即可搜索")
-                      : window.bar.foldersOnly ? qsTr("搜索文件夹，或输入路径") : qsTr("搜索文件或文件夹，或输入路径")
+                      : window.bar.foldersOnly ? qsTr("搜索文件夹，或输入路径")
+                      : window.width < 560 && chip.visible ? qsTr("搜索或输入路径") : qsTr("搜索文件或文件夹，或输入路径")
                 color: Theme.faint
                 font: input.font
                 elide: Text.ElideRight
@@ -834,7 +840,8 @@ Window {
                         font.pixelSize: Theme.uiCaption
                     }
                     Item { // the key that does the same; not where the box would be too short (beside the dialog)
-                        visible: !chip.toOrigin && window.width >= 560
+                        visible: !chip.toOrigin && window.bar.jumpHotkey.length > 0
+                                 && window.width >= 560 + Math.max(0, width - 56)
                         anchors.verticalCenter: parent.verticalCenter
                         width: keyText.implicitWidth + 10
                         height: Theme.keycapHeight - 2
@@ -850,7 +857,7 @@ Window {
                             id: keyText
                             anchors.centerIn: parent
                             anchors.verticalCenterOffset: capPart.out("contentOffsetY", 0)
-                            text: "Ctrl+G"
+                            text: window.bar.jumpHotkey
                             color: capPart.out("foreground", Theme.subtext)
                             font.pixelSize: Theme.uiSmall
                         }
@@ -1181,12 +1188,14 @@ Window {
             animate: SystemTheme.animations
             snapRows: true
         }
-        onCurrentIndexChanged: {
-            positionViewAtIndex(currentIndex, ListView.Contain)
-            if (currentIndex === 0)
+        function reveal(index: int) {
+            if (index < 0 || index >= count)
+                return
+            positionViewAtIndex(index, ListView.Contain)
+            if (index === 0)
                 contentY = originY - topMargin
-            window.bar.chooseRow(currentIndex)
         }
+        onCurrentIndexChanged: window.bar.chooseRow(currentIndex)
         onContentYChanged: nameTip.dismiss() // scrolled: another row under the pointer
         Accessible.role: Accessible.List
         Accessible.name: placeholder.text

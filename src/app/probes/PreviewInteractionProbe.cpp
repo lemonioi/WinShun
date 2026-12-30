@@ -39,6 +39,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QWheelEvent>
+#include <cmath>
 #include <memory>
 #include <windows.h>
 
@@ -439,8 +440,11 @@ bool checkPreviewInteractions(QQmlEngine* engine, const QDir& output)
             check(written.open(QIODevice::WriteOnly)
                     && written.write("# 发版清单\n\n周五前做完这几件事。安装**只要一行命令**，细节见[使用说明](https://example.com)，"
                                      "配置在 `WinShun.ini` 里。\n\n<img src=\"https://img.shields.io/badge/x-y-green\">\n\n"
+                                     "## 安装步骤\n\n"
                                      "- 更新界面截图\n- 写发布说明\n\n"
                                      "| 安装包 | 适合 |\n| --- | --- |\n| 安装版 | 大多数人 |\n| 便携版 | 解压即用 |\n\n"
+                                     "### 代码示例\n\n"
+                                     "```cpp\n// 示例：语法高亮\nint main() {\n    return 0;\n}\n```\n\n"
                                      "```sh\nwinget install LingCore.WinShun\n```\n") > 0,
                 u"a Markdown file to preview"_s);
             written.close();
@@ -449,16 +453,44 @@ bool checkPreviewInteractions(QQmlEngine* engine, const QDir& output)
                 wait(20);
             wait(150);
             // A window the whole page fits in (the steps above left it small).
-            lookWindow->resize(660, 440);
+            lookWindow->resize(680, 460);
             wait(150);
             auto* page = named(lookWindow->contentItem(), u"previewMarkdownText");
             auto* copyAll = named(lookWindow->contentItem(), u"previewCopyAll");
+            auto* outline = named(lookWindow->contentItem(), u"previewMarkdownOutline");
+            auto* outlineToggle = named(lookWindow->contentItem(), u"previewMarkdownOutlineToggle");
             check(look->markdownRendered() && page && page->isVisible(), u"#691: a .md is laid out"_s);
+            check(outline && outline->isVisible() && outlineToggle && outlineToggle->isVisible(),
+                u"#843: Markdown outline sidebar and toggle show on wide windows"_s);
             check(look->hasText() && copyAll && copyAll->isVisible(), u"#755: copy-all button is shown for Markdown"_s);
             check(look->allText().contains(u"# 发版清单") && look->allText().contains(u"winget install LingCore.WinShun"),
                 u"#755: allText returns the full Markdown source"_s);
             check(!look->markdownText().contains(u"shields.io"), u"#691: no picture from the internet"_s);
             check(lookWindow->grabWindow().save(output.filePath(u"markdown.png"_s)), u"markdown screenshot"_s);
+            // Jump to the 3rd heading ("代码示例") so syntax-highlighted code blocks are visible and verified (#843).
+            if (auto* list = named(lookWindow->contentItem(), u"previewMarkdown")) {
+                QMetaObject::invokeMethod(list, "positionViewAtIndex", Q_ARG(int, look->markdownBlockCount() - 1),
+                    Q_ARG(int, 2)); // ListView.End
+                wait(100);
+                check(lookWindow->grabWindow().save(output.filePath(u"markdown-code.png"_s)), u"markdown code screenshot"_s);
+                QMetaObject::invokeMethod(list, "positionViewAtBeginning");
+                wait(60);
+            }
+            // Narrowest window auto-hides the outline rail so content stays readable (#843).
+            lookWindow->resize(360, 280);
+            wait(100);
+            check(outline && !outline->isVisible(), u"#843: Markdown outline auto-hides at narrowest width"_s);
+            check(lookWindow->grabWindow().save(output.filePath(u"markdown-narrow.png"_s)), u"markdown narrow screenshot"_s);
+            lookWindow->resize(680, 460);
+            wait(100);
+            if (outlineToggle) {
+                QMetaObject::invokeMethod(outlineToggle, "clicked");
+                wait(80);
+                check(outline && !outline->isVisible(), u"#843: outline toggle hides sidebar"_s);
+                QMetaObject::invokeMethod(outlineToggle, "clicked");
+                wait(80);
+                check(outline && outline->isVisible(), u"#843: outline toggle restores sidebar"_s);
+            }
             if (page) {
                 check(look->selectAll(), u"#755: selectAll succeeds on rendered Markdown"_s);
                 wait(50);
@@ -658,9 +690,18 @@ bool checkPreviewInteractions(QQmlEngine* engine, const QDir& output)
         look->openFile();
         check(opened == QStringList {onDrive}, u"打开 too, got: "_s + opened.join(u'|'));
         QDir(profile.path()).mkpath(u"in there/folder"_s);
+        QFile nestedFile(profile.filePath(u"in there/folder/notes.txt"_s));
+        if (nestedFile.open(QIODevice::WriteOnly)) {
+            nestedFile.write("sample");
+            nestedFile.close();
+        }
         read({.path = QString(QChar(letter)) + u":\\in there"_s, .name = u"in there"_s});
-        check(look->kind() == FilePreview::Facts && !look->facts().isEmpty(),
-            u"a folder there, got: "_s + look->message());
+        check(look->kind() == FilePreview::Archive && look->archiveRows()->rowCount() > 0,
+            u"a folder there shows its directory tree, got: "_s + look->message());
+        lookWindow->resize(640, 380);
+        wait(100);
+        lookWindow->grabWindow().save(output.filePath(u"folder-tree.png"_s));
+        picture(u"folder-tree-narrow.png"_s);
 
         // A letter Windows keeps no share for: said what can be said.
         drives.mappedDrive = [](std::wstring_view) { return std::wstring(); };
@@ -775,12 +816,79 @@ bool checkPreviewInteractions(QQmlEngine* engine, const QDir& output)
             check(whyText && !whyText->property("truncated").toBool()
                     && whyText->mapToScene({whyText->width(), 0}).x() <= diagBtn->mapToScene({0, 0}).x() + 1,
                 u"wide, WPS repair hint fits beside buttons without clipping or overlap"_s);
+            PreviewHost::HandlerInfo pptWpsInfo;
+            pptWpsInfo.extension = u".pptx"_s;
+            pptWpsInfo.progId = u"WPP.PPTX.6"_s;
+            look->setPlainForCheck(FilePreview::HandlerFailed, PreviewHost::failureMessage(notReg, pptWpsInfo));
+            wait(40);
+            lookWindow->grabWindow().save(output.filePath(u"handler-failed-ppt-wps.png"_s));
+            check(whyText && !whyText->property("truncated").toBool()
+                    && whyText->property("text").toString().contains(u"暂不支持内置幻灯片排版预览"_s)
+                    && whyText->mapToScene({whyText->width(), 0}).x() <= diagBtn->mapToScene({0, 0}).x() + 1,
+                u"wide, PPT WPS repair hint explains no built-in slide renderer without clipping"_s);
+            look->setPlainForCheck(FilePreview::NoHandler, PreviewHost::noHandlerMessage(pptWpsInfo));
+            wait(40);
+            lookWindow->grabWindow().save(output.filePath(u"no-handler-ppt-wps.png"_s));
+            check(whyBar && whyBar->isVisible() && whyText && !whyText->property("truncated").toBool()
+                    && whyText->property("text").toString().contains(u"暂不支持内置幻灯片排版预览"_s)
+                    && whyText->property("text").toString().contains(u"系统预览窗格设置"_s),
+                u"NoHandler shows custom PPT WPS plainNote without clipping"_s);
+            look->setPlainForCheck(FilePreview::HandlerFailed, PreviewHost::failureMessage(notReg, pptWpsInfo));
+            wait(40);
             look->exportDiagnostics();
             wait(40);
             check(exported == 1 && whyText && whyText->property("text").toString().contains(u"WinShun-diagnostics.zip"_s),
                 u"导出诊断 runs the exporter and confirms what to send"_s);
             look->setPlainForCheck(FilePreview::Formatted, {});
             FilePreview::setDiagnosticsExporter({});
+        }
+        // GitHub #896: .asm (and other PerceivedType=text files) use WinShun's
+        // built-in text preview instead of the white Windows TXT Previewer, and
+        // mouse-wheel scrolling settles cleanly without runaway flick inertia.
+        {
+            QTemporaryDir asmDir;
+            const QString asmFile = asmDir.filePath(u"startup_stm32f407.asm"_s);
+            QFile out(asmFile);
+            if (out.open(QIODevice::WriteOnly)) {
+                QByteArray body;
+                body.append("; STM32F407 startup assembly\n");
+                for (int i = 1; i <= 240; ++i)
+                    body.append(QStringLiteral("    LDR R0, =0x%1 ; line %2\n").arg(0x20000000 + i * 4, 8, 16, u'0').arg(i).toUtf8());
+                out.write(body);
+                out.close();
+            }
+            lookWindow->resize(720, 460);
+            look->show({.path = asmFile, .name = u"startup_stm32f407.asm"_s});
+            for (int i = 0; i < 120 && (look->reading() || look->kind() == FilePreview::Loading); ++i)
+                wait(15);
+            wait(80);
+            check(look->kind() == FilePreview::Text && look->plain() == FilePreview::Formatted,
+                u".asm opens with built-in Text preview, not COM handler (kind=%1, plain=%2)"_s
+                    .arg(int(look->kind())).arg(int(look->plain())));
+            auto* textList = named(lookWindow->contentItem(), u"previewTextLines"_s);
+            check(textList && textList->isVisible(), u"previewTextLines is visible for .asm"_s);
+            if (textList && textList->isVisible()) {
+                const QPointF at = textList->mapToScene({textList->width() / 2, textList->height() / 2});
+                QElapsedTimer wheelClock;
+                wheelClock.start();
+                for (int i = 0; i < 8; ++i) {
+                    QWheelEvent turn(at, lookWindow->mapToGlobal(at), {}, QPoint(0, -120), Qt::NoButton,
+                        Qt::NoModifier, Qt::NoScrollPhase, false);
+                    turn.setTimestamp(static_cast<quint64>(wheelClock.elapsed()));
+                    QCoreApplication::sendEvent(lookWindow, &turn);
+                    wait(18);
+                }
+                wait(260);
+                const qreal ySettled = textList->property("contentY").toReal();
+                const bool flicking = textList->property("flicking").toBool();
+                wait(320);
+                const qreal yLater = textList->property("contentY").toReal();
+                check(ySettled > 120, u".asm wheel scroll moved down (y=%1)"_s.arg(ySettled));
+                check(!flicking && std::abs(yLater - ySettled) < 1.0,
+                    u".asm wheel scroll settles without runaway inertia (y=%1 -> %2, flicking=%3)"_s
+                        .arg(ySettled).arg(yLater).arg(flicking));
+            }
+            lookWindow->grabWindow().save(output.filePath(u"asm-preview.png"_s));
         }
         look->setWindowFactory({});
     }

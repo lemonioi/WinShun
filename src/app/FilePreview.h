@@ -21,6 +21,9 @@
 #include <QtQml/qqmlregistration.h>
 
 #include "ArchiveRows.h"
+#include "ContentTable.h"
+#include "FrameReveal.h"
+#include "HexRows.h"
 #include "MarkdownPreview.h"
 #include "PdfPageModel.h"
 #include "PictureFile.h"
@@ -43,6 +46,9 @@ namespace ws {
 
 class ComWorker;
 class PreviewHost;
+namespace preview {
+struct SpreadsheetProbe;
+}
 namespace extpreview {
 enum class Engine;
 }
@@ -66,6 +72,7 @@ enum class Engine;
 class FilePreview : public QObject {
     Q_OBJECT
     QML_ELEMENT
+    friend struct preview::SpreadsheetProbe;
     QML_UNCREATABLE("Provided by the application")
     Q_PROPERTY(Kind kind READ kind NOTIFY contentChanged FINAL)
     Q_PROPERTY(QString name READ name NOTIFY contentChanged FINAL)
@@ -77,6 +84,7 @@ class FilePreview : public QObject {
     // A line under the name: the type, the size, when written, and per kind
     // the picture's size, the text's encoding ("UTF-8 · 120 行"), …
     Q_PROPERTY(QString summary READ summary NOTIFY contentChanged FINAL)
+    Q_PROPERTY(QString narrowSummary READ narrowSummary NOTIFY contentChanged FINAL)
     // Picture: the decoded picture (pixels); Facts: a thumbnail or the icon;
     // Handler: likewise, under the handler's window until that has drawn.
     Q_PROPERTY(QString imageUrl READ imageUrl NOTIFY contentChanged FINAL)
@@ -108,7 +116,7 @@ class FilePreview : public QObject {
     // A document shown without its formatting (its text, or only what is
     // known of it): why, which PreviewBody says under it.
     Q_PROPERTY(Plain plain READ plain NOTIFY contentChanged FINAL)
-    // Specific reason when plain === HandlerFailed (what failed and what to do).
+    // Specific reason when plain === HandlerFailed or NoHandler (what failed and what to do).
     Q_PROPERTY(QString plainNote READ plainNote NOTIFY contentChanged FINAL)
     // Export WinShun-diagnostics.zip straight from a failed preview.
     Q_PROPERTY(bool canExportDiagnostics READ canExportDiagnostics NOTIFY diagnosticsChanged FINAL)
@@ -122,11 +130,14 @@ class FilePreview : public QObject {
     Q_PROPERTY(QString markdownText READ markdownText NOTIFY contentChanged FINAL)
     Q_PROPERTY(QUrl markdownBase READ markdownBase NOTIFY contentChanged FINAL) // its folder
     Q_PROPERTY(int markdownBlockCount READ markdownBlockCount NOTIFY contentChanged FINAL)
+    Q_PROPERTY(QVariantList markdownHeadings READ markdownHeadings NOTIFY contentChanged FINAL)
+    Q_PROPERTY(bool markdownOutline READ markdownOutline NOTIFY markdownOutlineChanged FINAL)
     // Archive (GitHub #739): the tree of what is inside it, a folder a click
     // opens or closes (toggleArchiveFolder); what the archive holds in all
     // ("3 个文件夹，12 个文件 · 解压后 4.1 MB"); and what is not all there is
     // to say of it (cut short, names hidden, a password).
     Q_PROPERTY(QAbstractItemModel* archiveRows READ archiveRows CONSTANT FINAL)
+    Q_PROPERTY(QStringList folderThumbnails READ folderThumbnails NOTIFY contentChanged FINAL)
     Q_PROPERTY(QString archiveSummary READ archiveSummary NOTIFY contentChanged FINAL)
     Q_PROPERTY(QString archiveNote READ archiveNote NOTIFY contentChanged FINAL)
     // A picture in the archive, shown where its list was (官网 66d5f578): which
@@ -141,13 +152,23 @@ class FilePreview : public QObject {
     // one shown so, or its text in place of them (togglePages).
     Q_PROPERTY(ws::PdfPageModel* pages READ pages CONSTANT FINAL)
     Q_PROPERTY(bool paged READ paged NOTIFY contentChanged FINAL)
+    Q_PROPERTY(bool spreadsheet READ spreadsheet NOTIFY contentChanged FINAL)
+    Q_PROPERTY(bool tableMode READ tableMode NOTIFY contentChanged FINAL)
+    Q_PROPERTY(ws::ContentTableModel* tableModel READ tableModel NOTIFY contentChanged FINAL)
+    Q_PROPERTY(QStringList sheetNames READ sheetNames NOTIFY contentChanged FINAL)
+    Q_PROPERTY(ws::HexRows* hexRows READ hexRows CONSTANT FINAL)
+    Q_PROPERTY(bool hexAvailable READ hexAvailable NOTIFY contentChanged FINAL)
+    Q_PROPERTY(bool hexMode READ hexMode NOTIFY contentChanged FINAL)
+    // Sidebar page thumbnails for multi-page PDFs (togglePdfThumbnails), kept
+    // across previews; auto-hidden when the preview area is too narrow.
+    Q_PROPERTY(bool pdfThumbnails READ pdfThumbnails NOTIFY pdfThumbnailsChanged FINAL)
     // Text: the row the view begins at (the page its user was at); -1: the first.
     Q_PROPERTY(int startRow READ startRow NOTIFY contentChanged FINAL)
 
 public:
     // Audio: played as a Video is, its cover (imageUrl, if it has one) and
     // its title, artist and album (facts) where a video's picture would be.
-    enum Kind { Loading, Picture, Text, Handler, Facts, Message, Video, Archive, Audio, Pages };
+    enum Kind { Loading, Picture, Text, Handler, Facts, Message, Video, Archive, Audio, Pages, Table, Hex };
     Q_ENUM(Kind)
     enum ScrollAction { LineDown, LineUp, PageDown, PageUp, LineLeft, LineRight, Top, Bottom };
     Q_ENUM(ScrollAction)
@@ -252,6 +273,7 @@ public:
     // says it.
     static QString unreadable(unsigned long error, unsigned driveType, bool elevated, const QString& path);
     QString summary() const { return m_summary; }
+    QString narrowSummary() const { return m_textSummary.isEmpty() ? m_summary : m_textSummary; }
     QString imageUrl() const { return m_imageUrl; }
     QSize imageSize() const { return m_imageSize; }
     QStringListModel* lines() { return &m_lines; }
@@ -275,7 +297,7 @@ public:
     Q_INVOKABLE bool selectAll(); // selects all loaded text/Markdown (GitHub #755)
     bool canScroll() const
     {
-        return m_open && (m_kind == Handler || m_kind == Text || m_kind == Archive || m_kind == Picture || m_kind == Pages);
+        return m_open && (m_kind == Handler || m_kind == Text || m_kind == Hex || m_kind == Archive || m_kind == Picture || m_kind == Pages || m_kind == Table);
     }
     bool canZoom() const { return m_open && (m_kind == Picture || m_kind == Pages); }
     Q_INVOKABLE bool scroll(ScrollAction action); // scroll/page preview content without taking focus (#795)
@@ -284,7 +306,7 @@ public:
     Q_INVOKABLE void setPointerInText(bool inside) { m_pointerInText = inside; }
     Q_INVOKABLE bool textInteracted() const { return m_textInteracted || m_pointerInText || hasSelection(); }
     void clearTextInteracted() { m_textInteracted = false; }
-    bool hasText() const { return m_kind == Text && m_lines.rowCount() > 0; }
+    bool hasText() const { return (m_kind == Text && m_lines.rowCount() > 0) || (m_kind == Hex && m_hex.rowCount() > 0); }
     bool hasSelection() const { return !m_picked.isEmpty() || m_selFromRow != m_selToRow || m_selFromPos != m_selToPos; }
     bool allSelected() const;
     bool markdown() const { return m_kind == Text && !m_markdownDoc.blocks.empty() && m_firstMarkRow < 0; }
@@ -292,8 +314,13 @@ public:
     QString markdownText() const { return markdownRendered() ? m_markdownDoc.cleaned : QString(); }
     QUrl markdownBase() const { return m_markdownBase; }
     int markdownBlockCount() const { return markdownRendered() ? static_cast<int>(m_markdownDoc.blocks.size()) : 0; }
+    QVariantList markdownHeadings() const;
+    bool markdownOutline() const { return s_markdownOutline; }
+    Q_INVOKABLE void toggleMarkdownOutline();
+    static void setMarkdownOutline(bool on, std::function<void(bool)> keep);
     Q_INVOKABLE int markdownBlockKind(int index) const;
     Q_INVOKABLE QString markdownBlockText(int index) const;
+    Q_INVOKABLE QList<int> markdownBlockSpans(int index) const;
     Q_INVOKABLE QUrl markdownBlockImageUrl(int index) const;
     Q_INVOKABLE QSize markdownBlockImageSize(int index) const;
     Q_INVOKABLE qreal markdownBlockTopGap(int index) const;
@@ -314,6 +341,7 @@ public:
     // A link clicked in it: a web or mail address is opened, nothing else.
     Q_INVOKABLE void openLink(const QString& link) const;
     QAbstractItemModel* archiveRows() { return &m_archive; }
+    QStringList folderThumbnails() const { return m_folderThumbnails; }
     QString archiveSummary() const { return m_archiveSummary; }
     QString archiveNote() const { return m_archiveNote; }
     Q_INVOKABLE void toggleArchiveFolder(int row) { m_archive.toggle(row); }
@@ -330,10 +358,27 @@ public:
     Q_INVOKABLE void stepArchivePicture(int delta);
     PdfPageModel* pages() { return &m_pages; }
     bool paged() const { return m_kind == Pages || m_pagesAsText; }
+    bool pdfThumbnails() const { return s_pdfThumbnails; }
+    Q_INVOKABLE void togglePdfThumbnails();
+    static void setPdfThumbnails(bool on, std::function<void(bool)> keep);
     int startRow() const { return m_startRow; }
     // A PDF's text instead of its pages (to pick and copy), from the page it
     // is at; or its pages again, at that one. For as long as it is the file shown.
     Q_INVOKABLE void togglePages();
+    bool spreadsheet() const { return m_spreadsheet; }
+    bool tableMode() const { return m_tableMode; }
+    ContentTableModel* tableModel() const { return m_table.get(); }
+    QStringList sheetNames() const;
+    Q_INVOKABLE void toggleTable();
+    Q_INVOKABLE void showSheet(int sheet);
+    Q_INVOKABLE void copyTableRow(int row, bool withHeader) const;
+    Q_INVOKABLE void copyTableColumn(int column) const;
+    HexRows* hexRows() { return &m_hex; }
+    bool hexAvailable() const { return m_hexAvailable; }
+    bool hexMode() const { return m_hexMode; }
+    Q_INVOKABLE void toggleHex();
+    Q_INVOKABLE QString hexRowAt(int row) const { return m_hex.rowText(row); }
+    Q_INVOKABLE QList<int> hexSpansAt(int row) const { return m_hex.spansAt(row); }
     QStringList facts() const { return m_facts; }
     QString message() const { return m_message; }
     bool slow() const { return m_slow; }
@@ -390,6 +435,8 @@ public:
 
 signals:
     void contentChanged();
+    void pdfThumbnailsChanged();
+    void markdownOutlineChanged();
     void archivePictureChanged();
     void diagnosticsChanged();
     void slowChanged();
@@ -408,11 +455,16 @@ private:
     class Images;
 
     QString textRange(int firstRow, int firstPos, int lastRow, int lastPos) const;
-    void load(const Item& item, bool followed = false); // followed: a handler waits until the row stayed
+    enum class LoadMode { Default, Follow, Table, LeaveTable, Hex, LeaveHex }; // Follow: a handler waits until the row stayed
+    void load(const Item& item, LoadMode mode = LoadMode::Default);
+    void clearTable();
     void showReading(); // nothing of the file yet: its name, and that it is being read
     void apply(quint64 generation, std::shared_ptr<Loaded> loaded);
     void showWindow(QSize wanted); // logical
+    void revealWindow();
+    void uncloakWindow();
     void placeAgain(); // the window, if it is up: its size or its place is another now
+    bool overlapsLauncher() const;
     QRect placeBeside(QSize wanted); // the window's place by the launcher (logical)
     QRect placeCentred(QSize wanted); // ... with none (setStandalone)
     void noteMoved(); // moved or sized by its user since it was last placed there
@@ -423,12 +475,14 @@ private:
     void showExternal(const Item& item);
     void setWaiting(bool slow, bool stalled = false);
     static QString openPages(Loaded& loaded, const std::wstring& path, const QStringList& words, int at, qreal width, qreal dpr,
-        const std::function<bool()>& stale); // on the reading thread
+        bool widthIsWindow, bool showThumbs, const std::function<bool()>& stale); // on the reading thread
     void closePages();
     Lane* laneForNext();
 
     std::function<QQuickWindow*()> m_makeWindow;
     QPointer<QQuickWindow> m_window;
+    FrameReveal m_reveal; // shown cloaked until a frame of this opening is drawn (GitHub #844)
+    bool m_cloaked = false;
     QPointer<QWindow> m_launcher;
     QPointer<QQuickItem> m_handlerArea;
     const QString m_imageScheme = QStringLiteral("preview");
@@ -459,6 +513,16 @@ private:
     QString m_pagesTextFor; // togglePages: the file whose text is shown
     int m_pagesAt = 0; // ... the page it was at then (from 0)
     bool m_pagesAsText = false; // ... and it is shown now
+    bool m_spreadsheet = false;
+    bool m_tableMode = false; // also true when reading the cells failed, to allow switching back
+    std::shared_ptr<const tableproto::Workbook> m_workbook;
+    std::unique_ptr<ContentTableModel> m_table;
+    HexRows m_hex;
+    bool m_hexAvailable = false;
+    bool m_hexMode = false;
+    struct HexSide;
+    std::shared_ptr<const HexSide> m_hexFacts;
+    std::shared_ptr<const HexSide> m_hexView;
     bool m_keepPlace = false; // ... in the window as it is: the button stays under the pointer
     int m_startRow = -1;
 
@@ -479,6 +543,7 @@ private:
     QString m_diagnosticsNotice;
     static inline std::function<void(std::function<void(const QString& error)>)> s_exportDiagnostics;
     QString m_summary;
+    QString m_textSummary;
     QString m_imageUrl;
     QSize m_imageSize;
     QStringListModel m_lines;
@@ -499,9 +564,14 @@ private:
     bool m_pointerInText = false; // pointer currently over the text/Markdown body
     static inline bool s_markdownSource = false;
     static inline std::function<void(bool)> s_keepMarkdownSource;
+    static inline bool s_pdfThumbnails = true;
+    static inline std::function<void(bool)> s_keepPdfThumbnails;
+    static inline bool s_markdownOutline = true;
+    static inline std::function<void(bool)> s_keepMarkdownOutline;
+    static inline std::vector<FilePreview*> s_instances; // GUI-thread registry for shared toggle broadcasts
     PreviewSide m_side = PreviewSide::None; // placeBeside's side; None: not chosen yet
     QRect m_sideArea; // reset the side only when the monitor/work area changes
-    bool m_overLauncher = false; // no room beside it: in front of it
+    bool m_overLauncher = false; // overlap at the last restack
     bool m_enlarged = false;
     bool m_standalone = false;
     QPointer<QScreen> m_screen; // setStandalone
@@ -514,6 +584,7 @@ private:
     QStringList m_facts;
     QString m_message;
     ArchiveRows m_archive;
+    QStringList m_folderThumbnails;
     QString m_archiveSummary;
     QString m_archiveNote;
     // The pictures in the archive shown (ArchiveRows' picture role): the

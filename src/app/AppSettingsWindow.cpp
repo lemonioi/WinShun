@@ -452,6 +452,10 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
                     ? tr("剪贴板历史已还原")
                     : tr("没有还原：%1").arg(started.problem),
                 true);
+        connect(editor, &SettingsEditor::pluginMoveRequested, this, [this](const QString& target) {
+            m_pluginMoveTarget = target;
+            restart({u"--settings"_s, u"--settings-at"_s, u"pluginStorage"_s});
+        });
         connect(editor, &SettingsEditor::restartRequested, this, [this] { restart({u"--settings"_s}); });
         connect(editor, &SettingsEditor::historyClearRequested, this, [this, editor] {
             m_launcher->clearHistory();
@@ -984,7 +988,9 @@ void App::exportDiagnostics(std::function<void(const QString&)> done)
             spacePreview[u"front_ours"_s] = ts.frontOurs;
             spacePreview[u"explorer_front"_s] = ts.explorerFront;
             spacePreview[u"opus_front"_s] = ts.opusFront;
+            spacePreview[u"pane_front"_s] = ts.paneFront;
             spacePreview[u"desktop_front"_s] = ts.desktopFront;
+            spacePreview[u"dialog_front"_s] = ts.dialogFront;
             spacePreview[u"waiting_behind"_s] = ts.waitingBehind;
             spacePreview[u"routed"_s] = static_cast<int>(ts.routed);
             spacePreview[u"preview_state"_s] = static_cast<int>(ts.previewState);
@@ -1050,9 +1056,11 @@ void App::exportDiagnostics(std::function<void(const QString&)> done)
                                                                   : u"other"_s;
     const QString serviceFolder = QDir(QString::fromStdWString(win32::expandEnvironment(L"%ProgramData%")))
                                       .filePath(u"WinShun"_s);
+    const QString updatesFolder = update::updatesFolder(kind, Settings::profile(), Settings::portableFolder(),
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation));
     m_diagnosticsExporting = true;
     m_diagnosticsExport = std::jthread([this, log, context = std::move(context), index, appDir, dataFolder, indexFolder,
-                                           portable, installKind, serviceFolder,
+                                           portable, installKind, serviceFolder, updatesFolder,
                                            launcherPages = m_launcherPages, clipPages = m_clipPages, barPages = m_barPages,
                                            done = std::move(done)]() mutable {
         diagnostics::Exported exported;
@@ -1145,7 +1153,9 @@ void App::exportDiagnostics(std::function<void(const QString&)> done)
             context[u"preview"_s] = FilePreview::diagnosticStatus();
             // Disk usage by WinShun's own categories (bytes only, no paths or filenames).
             context[u"storage"_s] = diagnostics::storageSummary(appDir, dataFolder, indexFolder, portable, installKind);
-            exported = diagnostics::exportArchive(*log, dataFolder, serviceFolder, std::move(context));
+            // Installed OCR runtime and active recognition model (built-in id only, no custom paths).
+            context[u"ocr"_s] = ocr::diagnosticStatus(appDir);
+            exported = diagnostics::exportArchive(*log, dataFolder, serviceFolder, std::move(context), updatesFolder);
         } catch (...) {
             qWarning("WinShun: diagnostics export threw an unexpected exception");
             exported.error = QCoreApplication::translate("ws::diagnostics", "生成诊断包失败");

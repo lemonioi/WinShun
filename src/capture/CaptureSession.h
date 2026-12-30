@@ -6,6 +6,7 @@
 #include "Geometry.h"
 #include "HoverMotion.h"
 #include "KeyHintPolicy.h"
+#include "RoundedCorners.h"
 #include "SizePresets.h"
 #include "ToolbarLayout.h"
 
@@ -246,7 +247,7 @@ class CaptureSession : public QObject {
     // `text`, and `link` when that is a web address. A button by each reads it.
     Q_PROPERTY(QVariantList codeMarks READ codeMarks NOTIFY codeMarksChanged FINAL)
     // H hides the toolbar (the selection may sit under it).
-    Q_PROPERTY(bool toolbarHidden READ toolbarHidden NOTIFY toolbarHiddenChanged FINAL)
+    Q_PROPERTY(bool toolbarHidden READ toolbarHidden WRITE setToolbarHidden NOTIFY toolbarHiddenChanged FINAL)
     // With Shift held to add an element to the selection (#776), the toolbar
     // and the size box are out of the way: the element may lie under them.
     // From the pointer coming onto one, or an element added, until Shift is let go.
@@ -328,8 +329,15 @@ public:
     // Hang: onto the 晾衣绳 (F4), the clipboard left alone: where a picture goes
     // because the user sent it there, whether or not the others hang by themselves.
     // Collage: into the 拼图 window (#802, Alt+D), the clipboard left alone.
-    enum class Action { Copy, Save, Cancel, Pin, Ocr, OcrCopy, OcrSearch, OcrWeb, Long, Qr, Delay, CopyPin, Record, SavePrevious, SaveAs, OcrTranslate, Formula, Hang, SavePdf, OcrTable, Collage };
+    // OpenQrLink: Ctrl+click on the mark next to a web link, never an entire selection.
+    enum class Action {
+        Copy, Save, Cancel, Pin, Ocr, OcrCopy, OcrSearch, OcrWeb, Long, Qr, Delay, CopyPin, Record, SavePrevious,
+        SaveAs, OcrTranslate, Formula, Hang, SavePdf, OcrTable, Collage, HangNew, OpenQrLink
+    };
     Q_ENUM(Action)
+
+    enum class Limit { MaxCornerRadius = kMaxCornerRadius };
+    Q_ENUM(Limit)
     // One-shot picking modes: a drag or click finishes immediately without the toolbar.
     // Ocr: 识别屏幕文字 / 截图翻译 (#198, #356); Pin: 截图并直接贴图 (#450);
     // Copy: 截图并直接复制 (#612), 选好就复制 for this capture alone.
@@ -342,6 +350,10 @@ public:
     // saved, pinned, hung (CopyPin is a copy that also pins). Not what is read,
     // or taken on to record or scroll.
     static bool roundsPicture(Action action);
+    // What auto-save (#853) writes a background copy for: capture outputs that
+    // produce a screenshot without already writing a file (copy, pin, hang).
+    // Never manual saves, OCR-only flows, or actions that leave no picture yet.
+    static bool autoSavesPicture(Action action, bool ocrOnly = false);
     static constexpr int kLongMinimum = 48;
     static constexpr int kSelectionHistoryLimit = 10;
     // The "screen" of a selection over more than one monitor (GitHub #409):
@@ -459,6 +471,7 @@ public:
     // stays down for the rest of it, and Esc on the tool nobody took up or
     // drew with leaves at once, as on a bare selection.
     void setKeepTool(bool on) { m_keepTool = on; }
+    void setRecordingActive(bool on) { m_recordingActive = on; }
     bool gridLines() const { return m_gridLines; }
     void setGridLines(bool on)
     {
@@ -506,6 +519,9 @@ public:
     bool ratioLocked() const { return !m_ratio.isEmpty(); }
     QSize ratio() const { return m_ratio; }
     int cornerRadius() const { return m_cornerRadius; }
+    int defaultCornerRadius() const { return m_defaultCornerRadius; }
+    // Default corner radius for each new capture (0..kMaxCornerRadius; #855).
+    void setDefaultCornerRadius(int pixels);
     // 0 to kMaxCornerRadius (RoundedCorners.h); the toolbar button goes to the next step.
     Q_INVOKABLE void setCornerRadius(int pixels);
     Q_INVOKABLE void stepCornerRadius();
@@ -560,6 +576,7 @@ public:
     annot::StyleMemory styles() const;
     bool stylesChanged() const;
     bool toolbarHidden() const { return m_toolbarHidden; }
+    void setToolbarHidden(bool hidden);
     bool toolsAside() const { return m_toolsAside; }
     bool toolHintSeen() const { return m_toolHintSeen; }
     void setToolHintSeen(bool seen);
@@ -618,9 +635,9 @@ public:
     Q_INVOKABLE void keyReleased(int key); // a Shift alone, let go of: the colour's next format
     Q_INVOKABLE void act(int action); // the toolbar's buttons: an Action
     // The button by a code (codeMarks[index]): the capture ends as 二维码 does, with that code alone.
-    Q_INVOKABLE void readCode(int index);
+    Q_INVOKABLE void readCode(int index, int modifiers = 0);
     QVariantList codeMarks() const;
-    // The code readCode() chose for the Qr action just finished; empty for the toolbar's and Q (read the selection).
+    // The code readCode() chose for Qr or OpenQrLink; empty for the toolbar's and Q (read the selection).
     QString takePickedCode() { return std::exchange(m_pickedCode, {}); }
     // The 贴图 hotkey, the same key as 贴到屏幕 here (#469): as that key does.
     void pinByHotkey();
@@ -768,6 +785,7 @@ private:
     bool m_active = false;
     bool m_ocrAvailable = false;
     bool m_lineAvailable = false;
+    bool m_recordingActive = false;
     QStringList m_hiddenButtons;
     QStringList m_toolbarRows; // refreshToolbarRows
     QString m_toolbarOrder; // the settings'
@@ -792,6 +810,7 @@ private:
     bool m_switchNotice = false; // the notice up is Tab's (switchPicking): a press that picks puts it away
     bool m_sizeEditing = false;
     QSize m_ratio; // the shape held; empty: none
+    int m_defaultCornerRadius = 0; // pixels of the picture; restored for each new capture (#855)
     int m_cornerRadius = 0; // pixels of the picture; for this capture only
     bool m_cursorShown = false;
     bool m_cursorAvailable = false;

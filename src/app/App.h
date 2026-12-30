@@ -9,6 +9,7 @@
 #include "Win32Util.h"
 #include "CopySound.h"
 #include "platform/ClipboardWatcher.h"
+#include "platform/CopilotKey.h"
 #include "platform/HoldWatch.h"
 #include "platform/HotPages.h"
 #include "platform/InputMode.h"
@@ -58,6 +59,7 @@ namespace ws {
 namespace preview { struct DoubleTapActionsProbe; struct IdleOpenProbe; struct ForegroundUseProbe; struct ClipboardAnimationProbe; struct SearchShadowProbe; struct LauncherSettingsProbe; struct EntryHotkeyProbe; struct CommandHotkeyProbe; }
 
 namespace admintap { enum class Listener : std::uint8_t; }
+namespace filemanager { enum class Kind; }
 
 namespace piedrop {
 class FileOperations;
@@ -272,6 +274,8 @@ public:
     // rights (that mode left while running elevated).
     enum class Elevation { Same, Elevated, Unelevated };
     std::optional<QStringList> restartArguments() const { return m_restartArguments; }
+    QString pluginMoveTarget() const { return m_pluginMoveTarget; }
+    QString runningLanguage() const { return m_language; }
     Elevation restartElevation() const { return m_restartElevation; }
 
     // Called from SettingsNotice.qml, so public: QML leaves out private
@@ -308,6 +312,7 @@ private:
     QQuickWindow* makePreviewWindow(
         FilePreview& preview, QuickLook* quickLook, std::unique_ptr<WindowFrame>& frame, const QString& sizeGroup);
     bool openWebSearch(const QString& query); // false when the optional provider is unavailable
+    void openBrowserUrl(const QString& url);
     const WebShortcuts& activeWebShortcuts() const;
     void applyWebSearch();
     // The screenshot and recording are a plugin of the plugin library
@@ -656,7 +661,8 @@ private:
     void applyHotkey();
     void recheckHotkeys(const QString& when, bool recordAlways); // registered again after a sleep (GitHub #736)
     void dropPieForSelection(); // the drop pie's own shortcut
-    void applyDialogs(); // Ctrl+G, the bar and going by themselves in file dialogs
+    void applyDialogs(); // jump shortcut, search bar and automatic navigation
+    void updateDialogHotkey();
     void dropDialogBar();
     void applyFolderMenu(); // the menu on a double click in File Explorer (GitHub #22)
     void applyFolderMenuHotkey(); // ... and on its hotkey, anywhere (GitHub #25)
@@ -726,7 +732,8 @@ private:
     void refreshTrayBadge(); // the tray icon's dot and its tooltip
     QString doubleCtrlName() const;
     void updateDoubleTapActions();
-    bool invokePluginAction(QStringView encoded);
+    bool invokePluginAction(QStringView encoded, std::uint64_t pressedAt);
+    bool notifyPluginHotkey(const QString& owner, const QString& key, std::uint64_t pressedAt);
     void runTrayAction(const QString& action, std::uint64_t pressedAt);
     void armReveal();
     void typedRowsShown();
@@ -921,6 +928,7 @@ private:
     win32::UniqueHandle m_taskbarEvent; // set by the taskbar button (WinShunSearch.exe)
     std::unique_ptr<QWinEventNotifier> m_taskbarNotifier; // waits on it; goes first
     QElapsedTimer m_launcherHidden; // since the launcher last went away
+    qint64 m_launcherClosedEpochMs = 0; // wall-clock ms when hideLauncher() ran (counts sleep/hibernate, GitHub #874)
     QElapsedTimer m_launcherShown; // since it was last asked for
     // The front taken back from a window nobody can see (launcherLostFront),
     // this many times since it was asked for: one that insists gets it.
@@ -959,6 +967,7 @@ private:
     QStringList m_tessoaPickerLogged; // the programs whose Tessoa window was logged this run, lower case
     QStringList m_adminTapLogged; // "program verdict": each in the log and the journal once a run
     QElapsedTimer m_keyListenerMade; // the service's listener answers within this of the key listener's start
+    std::unique_ptr<CopilotKey> m_copilotKey;
     bool m_hotkeyOverAdmin = false; // the hotkey is registered and has a modifier: it comes over administrator windows too
     // Refused the front (whether Qt became active or not): a press elsewhere
     // on the window already in front raises no event. Watch while that lasts
@@ -977,6 +986,7 @@ private:
     std::optional<std::uint64_t> m_clipRevealedAt;
     std::unique_ptr<TriggerJournal> m_triggers; // what each press came to, for the diagnostics journal
     diagnostics::JournalBudget m_tapNotes; // double taps that came to nothing (journalTapNote)
+    diagnostics::JournalBudget m_pluginHotkeyNotes;
     // Whether a hidden pointer was Windows' doing on a key press (GameGuard;
     // with double tap and its pause in games).
     std::unique_ptr<PointerWatch> m_pointerWatch;
@@ -1007,17 +1017,23 @@ private:
     std::unique_ptr<ComWorker> m_typingWorker; // queries a file display's folder (folderTyped); before m_typing
     std::unique_ptr<TypeToSearch> m_typing; // while StartMenuTyping, ExplorerTyping, OpusTyping, DesktopTyping or PasteFile is on
     std::unique_ptr<EverythingServer> m_everything; // while EverythingCompat is on; after m_index, which it asks
-    // The launcher is up from typing in this Explorer or Opus window and tab:
-    // Esc goes back to the window, a folder opened goes to the tab (openInTypingTab).
-    // Cleared by any other opening (showLauncher), by hiding the launcher,
-    // and when a pinned one loses the focus: never another opening's.
+    // The launcher is up from typing in a file manager window, or from an
+    // explicit shortcut / double-tap with Settings::openInOriginTab enabled:
+    // Esc goes back to the window, a folder opened or single item revealed goes
+    // to that window's tab (openInTypingTab). Cleared by any other opening
+    // (showLauncher), by hiding the launcher, and when a pinned one loses focus.
     struct TypingOrigin {
         HWND root = nullptr;
         HWND tab = nullptr;
         TypingIn in = TypingIn::Explorer;
         QString folder;
+        // Set when captured from an explicit shortcut / double-tap invocation
+        // rather than folder type-to-search.
+        std::optional<filemanager::Kind> shortcutManager;
+        DWORD pid = 0;
     };
     TypingOrigin m_typingOrigin;
+    QSet<QString> m_arkeTypingSkipped; // privacy-safe diagnostic reasons recorded once per run (#856)
     QTimer m_typingSelectionTimer;
     std::stop_source m_typingSelection;
     std::unique_ptr<win::SelectionMark> m_selectionMark;
@@ -1290,6 +1306,7 @@ private:
     // What of Win顺's these keys are registered as; empty: nothing of its own.
     QString hotkeyHolder(const QString& keys) const;
     // Why Windows refused them: who has them, when that is Win顺 itself.
+    QString listenForCopilot();
     QString hotkeyTakenMessage(const QString& keys) const;
     QHash<qint64, QString> m_entryHotkeyErrors; // an entry -> why its keys do not work
     // Keys refused as they were recorded (another entry's, Win顺's own): the
@@ -1303,6 +1320,10 @@ private:
     // Foreground non-WinShun window when the launcher opened/focused: queried
     // lazily on m_typingWorker when the user enters ">" run mode (GitHub #626).
     HWND m_runContextWindow = nullptr;
+    // The control that had the keyboard in m_runContextWindow when this
+    // search began. It can be the top-level window itself.
+    HWND m_launchFocus = nullptr;
+    DWORD m_launchPid = 0;
     std::uint64_t m_contextFolderAsk = 0;
     std::unique_ptr<KeyPresser> m_keyPresser; // made the first time one is
     QPointer<QQuickWindow> m_window;
@@ -1325,6 +1346,7 @@ private:
     QString m_renderer; // the one in use; changing it takes a restart
     QString m_language; // resolved: zh or en
     QTranslator m_translator; // English; the source strings are Chinese
+    QString m_pluginMoveTarget;
     std::optional<QStringList> m_restartArguments;
     Elevation m_restartElevation = Elevation::Same;
 

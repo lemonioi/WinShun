@@ -110,6 +110,14 @@ using FileTime = std::uint32_t;
 inline constexpr FileTime kFirstKnownTime = 315'619'200; // 1980-01-02 00:00 UTC
 constexpr FileTime knownTime(FileTime time) noexcept { return time < kFirstKnownTime ? 0 : time; }
 
+// Current wall-clock UTC time as a FileTime, taken once per search.
+inline FileTime currentFileTime() noexcept
+{
+    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    return static_cast<FileTime>(std::clamp<std::int64_t>(now, 0, 0xFFFF'FFFF));
+}
+
 // Later than this is a clock gone wrong (a camera's, another computer's, an
 // installer's 2076), not new work: a day from now, taken once per search.
 inline FileTime trustedUntil() noexcept
@@ -435,8 +443,6 @@ public:
     std::shared_ptr<const SearchAccel> cachedSearchAccel(std::vector<EntryId>& movedOut, std::uint64_t& trimEpochOut) const;
     std::shared_ptr<const SearchAccel> installSearchAccel(
         std::shared_ptr<const SearchAccel> accel, std::uint64_t trimEpoch, std::vector<EntryId>& movedOut) const;
-    std::shared_ptr<void> searchCache() const;
-    void setSearchCache(std::shared_ptr<void> cache) const;
     void trimCaches() const noexcept;
 
     // The entries of a chunk, each put together as entry() does: for a pass
@@ -778,7 +784,6 @@ private:
     mutable std::shared_ptr<const std::vector<std::uint32_t>> m_folderRanksCache;
     mutable std::uint64_t m_folderSizesVersion = ~std::uint64_t {0};
     mutable std::shared_ptr<const std::vector<FileSize>> m_folderSizesCache;
-    mutable std::shared_ptr<void> m_searchCache;
 };
 
 std::uint8_t extensionLength(std::string_view name, bool isDir) noexcept;

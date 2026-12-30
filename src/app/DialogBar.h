@@ -33,6 +33,8 @@
 
 namespace ws {
 
+namespace preview { struct DialogJumpProbe; }
+
 class FilePreview;
 class SearchEngine;
 
@@ -67,6 +69,7 @@ class SearchEngine;
 // app logo distinguish it from the dialog's own boxes.
 class DialogBar : public QObject {
     Q_OBJECT
+    friend struct preview::DialogJumpProbe;
     QML_ELEMENT
     QML_UNCREATABLE("Provided by the application")
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY queryChanged FINAL)
@@ -80,6 +83,7 @@ class DialogBar : public QObject {
     // The folder Ctrl+G goes to (its name); empty when no file manager shows
     // one. "explorer": as before there were others than File Explorer.
     Q_PROPERTY(QString explorerName READ explorerName NOTIFY explorerChanged FINAL)
+    Q_PROPERTY(QString jumpHotkey READ jumpHotkey NOTIFY resultOptionsChanged FINAL)
     Q_PROPERTY(QString explorerPath READ explorerPath NOTIFY explorerChanged FINAL)
     Q_PROPERTY(QString explorerSource READ explorerSource NOTIFY explorerChanged FINAL) // which file manager
     // The folder the dialog showed before it went to the file manager's by itself
@@ -88,8 +92,8 @@ class DialogBar : public QObject {
     Q_PROPERTY(bool foldersOnly READ foldersOnly NOTIFY dialogKindChanged FINAL) // a folder picker
     Q_PROPERTY(bool canOpen READ canOpen NOTIFY dialogKindChanged FINAL) // a dialog that opens files: Enter opens one (#353)
     Q_PROPERTY(bool copyOnly READ copyOnly NOTIFY dialogKindChanged FINAL)
-    // Why the dialog is copy-only, for the bar's hint: "tessoa" (Tessoa's own
-    // window, filedialog::isTessoaPicker: nothing can take it anywhere); or,
+    // Why the dialog is copy-only, for the bar's hint: "tessoa" (older or
+    // elevated Tessoa window, or path copied after unsuccessful navigation); or,
     // for an elevated one, "service" (no service runs: installing it lets this
     // copy jump), "other" (the service was installed by another copy of Win顺
     // and keeps the navigator for it), or "" (no reason worth telling, e.g. an
@@ -228,6 +232,8 @@ public:
     void setPreview(FilePreview* preview); // file quick preview (GitHub #836)
     QString previewHotkey() const { return m_previewHotkey; }
     void setPreviewHotkey(const QString& shortcut);
+    QString jumpHotkey() const { return m_jumpHotkey; }
+    void setJumpHotkey(const QString& shortcut);
     void setPreviewFollowsPointer(bool on) { m_previewFollowsPointer = on; }
     Q_INVOKABLE bool isPreviewKey(int key, int modifiers) const;
     Q_INVOKABLE bool takesSpacePreview(int key, int modifiers, bool queryEmpty, bool selectionMoved) const;
@@ -500,10 +506,12 @@ private:
     QString m_dialogApp; // its program file, "notepad.exe"
     filedialog::Kind m_kind = filedialog::Kind::None;
     bool m_opens = false; // pressing its button opens the file: Ctrl+Enter (filedialog::opensFiles, #353)
-    // Search is available, applying the path is manual: Tessoa's own window,
-    // or UIPI (an elevated dialog, no service helper).
+    // Search is available, applying the path is manual: older/elevated Tessoa
+    // window, or UIPI (an elevated dialog, no service helper).
     bool m_copyOnly = false;
     bool m_tessoa = false; // Tessoa's own window (filedialog::isTessoaPicker)
+    QString m_pickerFolder; // live pipe snapshot taken on the worker when the bar gains focus
+    QString currentFolder() const;
     bool m_elevated = false; // the dialog is of a higher-integrity (elevated) process
     bool m_elevatedNavAvailable = false; // the service can drive elevated dialogs (#104)
     QString m_copyOnlyHint = QStringLiteral("service"); // as for no service, until App says otherwise
@@ -553,6 +561,7 @@ private:
     QString m_letterJumpKey = QStringLiteral("auto");
     QString m_letterJumpKeys = QStringLiteral("ASDFGHJKLQWERTYUIOPZXCVBNM");
     QString m_previewHotkey = QStringLiteral("Alt+P");
+    QString m_jumpHotkey;
     QKeySequence m_previewSequence {QStringLiteral("Alt+P")};
     bool m_previewFollowsPointer = true;
     int m_currentRow = -1;
@@ -564,6 +573,7 @@ private:
     bool m_nothingFound = false;
     QStringList m_explorer; // open in file managers, front first
     QList<filemanager::Kind> m_explorerKinds; // where each is open
+    bool m_firstManualOnly = false; // no auto-jump prompt for a background tab
     QStringList m_recent; // folders used lately, newest first
     // ... and, beside a dialog that opens files, the files used lately of the
     // type it shows, newest first.

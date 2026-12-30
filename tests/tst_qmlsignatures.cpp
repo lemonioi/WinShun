@@ -173,6 +173,20 @@ class QmlSignaturesTest : public QObject {
     Q_OBJECT
 
 private slots:
+    // Qt 6.12 paints a caption on entering full screen even for a frameless
+    // tool. Its thin system font can open every installed font (#893).
+    void fullScreenOverlaysOmitTheNativeCaption()
+    {
+        const QRegularExpression flags(uR"(\bflags\s*:\s*([^\n]+))"_s);
+        // F11 fills the work area, which is the entire monitor without a taskbar.
+        for (const auto& name : {u"capture-plugin/qml/CaptureOverlay.qml"_s, u"capture-plugin/qml/PresenterOverlay.qml"_s,
+                 u"app/qml/Main.qml"_s}) {
+            const QString source = withoutComments(read(kRoot + u"/src/"_s + name));
+            const QString hints = flags.match(source).captured(1);
+            QVERIFY2(hints.contains(u"Qt.CustomizeWindowHint") && !hints.contains(u"Qt.WindowTitleHint"), qPrintable(name));
+        }
+    }
+
     void theScannerSeesEveryForm()
     {
         QCOMPARE(joined(signatureTypes(u"function a(x: RowAction): real {}\n"
@@ -278,7 +292,7 @@ private slots:
             if (QFileInfo(path).dir().dirName() == u"qml")
                 controls.insert(QFileInfo(path).completeBaseName());
         }
-        static const QRegularExpression word(uR"(\b[A-Z]\w+\b)"_s);
+        static const QRegularExpression word(uR"(\b[A-Z]\w+\b(?!\.(?:cpp|h|hpp|c|qml|ts)\b))"_s);
         static const QRegularExpression comment(uR"(^[ \t]*#[^\n]*)"_s, QRegularExpression::MultilineOption);
         static const QRegularExpression object(uR"((?:^|[:{;])[ \t]*([A-Z]\w+)[ \t]*\{)"_s,
             QRegularExpression::MultilineOption);
@@ -329,6 +343,48 @@ private slots:
         QVERIFY2(missing.isEmpty(),
             qPrintable(u"a control a plugin's window names but does not build in (the window will not open):"_s
                        + missing.join(QString())));
+    }
+
+    // GitHub #846: QQuickItemView emits currentIndexChanged mid-setCurrentIndex
+    // while flushing pending insertions before currentIndex; calling
+    // positionViewAtIndex() synchronously inside onCurrentIndexChanged makes Qt
+    // walk backwards and instantiate tens of thousands of delegates.
+    void noPositionViewAtIndexInOnCurrentIndexChanged()
+    {
+        static const QRegularExpression handler(u"\\bonCurrentIndexChanged\\s*:"_s);
+        QStringList bad;
+        for (const QString& path : qmlFiles(u"/src"_s)) {
+            const QString code = withoutComments(read(path));
+            for (auto match = handler.globalMatch(code); match.hasNext();) {
+                const auto m = match.next();
+                qsizetype pos = m.capturedEnd();
+                while (pos < code.size() && code[pos].isSpace())
+                    ++pos;
+                QString body;
+                if (pos < code.size() && code[pos] == u'{') {
+                    int depth = 0;
+                    const qsizetype start = pos;
+                    while (pos < code.size()) {
+                        if (code[pos] == u'{')
+                            ++depth;
+                        else if (code[pos] == u'}' && --depth == 0) {
+                            ++pos;
+                            break;
+                        }
+                        ++pos;
+                    }
+                    body = code.mid(start, pos - start);
+                } else {
+                    const qsizetype eol = code.indexOf(u'\n', pos);
+                    body = eol < 0 ? code.mid(pos) : code.mid(pos, eol - pos);
+                }
+                if (body.contains(u"positionViewAtIndex"_s) && !body.contains(u"Qt.callLater"_s))
+                    bad.append(u"\n  %1:%2"_s.arg(path.mid(kRoot.size() + 1)).arg(lineOf(code, m.capturedStart())));
+            }
+        }
+        QVERIFY2(bad.isEmpty(),
+            qPrintable(u"positionViewAtIndex() called synchronously in onCurrentIndexChanged (GitHub #846):"_s
+                       + bad.join(QString())));
     }
 };
 

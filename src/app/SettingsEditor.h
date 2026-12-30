@@ -73,6 +73,8 @@ class SettingsEditor : public QObject {
     // The launcher is wider or narrower than at first (dragged at its edge; Placement).
     Q_PROPERTY(bool launcherWidthSet READ launcherWidthSet NOTIFY launcherWidthSetChanged FINAL)
     Q_PROPERTY(bool dialogJump READ dialogJump WRITE setDialogJump NOTIFY changed FINAL)
+    Q_PROPERTY(QString dialogJumpHotkey READ dialogJumpHotkey WRITE setDialogJumpHotkey NOTIFY changed FINAL)
+    Q_PROPERTY(QString dialogJumpHotkeyError READ dialogJumpHotkeyError NOTIFY changed FINAL)
     Q_PROPERTY(bool dialogBar READ dialogBar WRITE setDialogBar NOTIFY changed FINAL)
     Q_PROPERTY(QString dialogBarPlace READ dialogBarPlace WRITE setDialogBarPlace NOTIFY changed FINAL)
     // What the dialog bar searches: "all" (the whole PC), "first" (the
@@ -100,6 +102,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QString fileManagerOpenCommand READ fileManagerOpenCommand WRITE setFileManagerOpenCommand NOTIFY changed FINAL)
     Q_PROPERTY(QString fileManagerRevealCommand READ fileManagerRevealCommand WRITE setFileManagerRevealCommand NOTIFY changed FINAL)
     Q_PROPERTY(QString fileManagerProblem READ fileManagerProblem NOTIFY changed FINAL)
+    Q_PROPERTY(bool openInOriginTab READ openInOriginTab WRITE setOpenInOriginTab NOTIFY changed FINAL)
     Q_PROPERTY(bool explorerMenu READ explorerMenu WRITE setExplorerMenu NOTIFY changed FINAL)
     Q_PROPERTY(bool explorerPinPicture READ explorerPinPicture WRITE setExplorerPinPicture NOTIFY changed FINAL)
     Q_PROPERTY(bool explorerHangPicture READ explorerHangPicture WRITE setExplorerHangPicture NOTIFY changed FINAL)
@@ -200,6 +203,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool indexServiceBusy READ indexServiceBusy NOTIFY indexAccessStateChanged FINAL)
     Q_PROPERTY(QString indexServiceState READ indexServiceState NOTIFY indexAccessStateChanged FINAL)
     Q_PROPERTY(bool indexServiceInstallable READ indexServiceInstallable NOTIFY indexAccessStateChanged FINAL)
+    Q_PROPERTY(bool indexServiceBinaryMissing READ indexServiceBinaryMissing NOTIFY indexAccessStateChanged FINAL)
     Q_PROPERTY(bool indexServiceUnsafeLocation READ indexServiceUnsafeLocation NOTIFY indexAccessStateChanged FINAL)
     Q_PROPERTY(bool indexServiceUnreachable READ indexServiceUnreachable NOTIFY indexAccessStateChanged FINAL)
     Q_PROPERTY(QString indexServiceMessage READ indexServiceMessage NOTIFY indexAccessStateChanged FINAL)
@@ -301,9 +305,11 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QString logoRightClick READ logoRightClick WRITE setLogoRightClick NOTIFY changed FINAL)
     Q_PROPERTY(bool searchLogo READ searchLogo WRITE setSearchLogo NOTIFY changed FINAL)
     Q_PROPERTY(bool favoritesOnStart READ favoritesOnStart WRITE setFavoritesOnStart NOTIFY changed FINAL)
-    Q_PROPERTY(bool favoriteTiles READ favoriteTiles WRITE setFavoriteTiles NOTIFY changed FINAL)
+    Q_PROPERTY(QString favoriteStyle READ favoriteStyle WRITE setFavoriteStyle NOTIFY changed FINAL) // list | tiles | icons
+    Q_PROPERTY(bool favoriteTiles READ favoriteTiles NOTIFY changed FINAL)
+    Q_PROPERTY(bool favoriteIconsOnly READ favoriteIconsOnly NOTIFY changed FINAL)
     Q_PROPERTY(int favoriteTileLines READ favoriteTileLines WRITE setFavoriteTileLines NOTIFY changed FINAL) // 1..10
-    Q_PROPERTY(bool clearOnOpen READ clearOnOpen WRITE setClearOnOpen NOTIFY changed FINAL)
+    Q_PROPERTY(int clearAfterMinutes READ clearAfterMinutes WRITE setClearAfterMinutes NOTIFY changed FINAL) // -1=never, 0=every open, 1..1440=minutes closed
     Q_PROPERTY(QString openMode READ openMode WRITE setOpenMode NOTIFY changed FINAL) // box | panel | fullscreen
     Q_PROPERTY(bool autoPanelForContent READ autoPanelForContent WRITE setAutoPanelForContent NOTIFY changed FINAL)
     Q_PROPERTY(bool reopenWhereLeft READ reopenWhereLeft WRITE setReopenWhereLeft NOTIFY changed FINAL)
@@ -490,6 +496,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QStringList uiFonts READ uiFonts CONSTANT FINAL)
     Q_PROPERTY(bool uiFontAvailable READ uiFontAvailable NOTIFY changed FINAL)
     Q_PROPERTY(QString uiFontPreview READ uiFontPreview NOTIFY changed FINAL)
+    Q_PROPERTY(int uiFontPreviewWeight READ uiFontPreviewWeight NOTIFY changed FINAL)
     Q_PROPERTY(bool fontRestartRequired READ fontRestartRequired NOTIFY changed FINAL)
     Q_PROPERTY(QString corners READ corners WRITE setCorners NOTIFY changed FINAL) // round | square
     Q_PROPERTY(QString uiStyle READ uiStyle WRITE setUiStyle NOTIFY changed FINAL) // fluent | brand | tactile | liquid
@@ -507,6 +514,10 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(int backupKeep READ backupKeep WRITE setBackupKeep NOTIFY changed FINAL) // 保留几份: 3, 5, 10
     Q_PROPERTY(bool restartRequired READ restartRequired NOTIFY changed FINAL)
     Q_PROPERTY(bool isDefault READ isDefault NOTIFY changed FINAL)
+    Q_PROPERTY(QString pluginFolder MEMBER m_pluginFolder NOTIFY pluginStorageChanged FINAL)
+    Q_PROPERTY(QString pluginSize MEMBER m_pluginSize NOTIFY pluginStorageChanged FINAL)
+    Q_PROPERTY(QString pluginTarget MEMBER m_pluginTarget NOTIFY pluginStorageChanged FINAL)
+    Q_PROPERTY(QString pluginProblem MEMBER m_pluginProblem NOTIFY pluginStorageChanged FINAL)
     Q_PROPERTY(QString dataFolder READ dataFolder CONSTANT FINAL)
     Q_PROPERTY(QString diagnosticsStatus READ diagnosticsStatus NOTIFY diagnosticsChanged FINAL)
     Q_PROPERTY(bool diagnosticsBusy READ diagnosticsBusy NOTIFY diagnosticsChanged FINAL)
@@ -609,6 +620,9 @@ public:
     void setLauncherWidthSet(bool set); // ... too
     bool dialogJump() const { return m_settings.dialogJump; }
     void setDialogJump(bool on);
+    QString dialogJumpHotkey() const { return m_settings.dialogJumpHotkey; }
+    void setDialogJumpHotkey(const QString& shortcut);
+    QString dialogJumpHotkeyError() const;
     bool dialogBar() const { return m_settings.dialogBar; }
     void setDialogBar(bool on);
     QString dialogBarPlace() const { return m_settings.dialogBarPlace; }
@@ -642,6 +656,8 @@ public:
     QString fileManagerRevealCommand() const { return m_settings.fileManagerRevealCommand; }
     void setFileManagerRevealCommand(const QString& command);
     QString fileManagerProblem() const;
+    bool openInOriginTab() const { return m_settings.openInOriginTab; }
+    void setOpenInOriginTab(bool on);
     // Asks for a program: a command line running it with {path}, to fill a
     // command in with; empty when none was picked.
     Q_INVOKABLE QString pickFileManagerProgram();
@@ -801,6 +817,7 @@ public:
         bool serviceShipped = false; // WinShunService.exe is beside this copy (an install for one user has none)
         QString serviceState; // the SCM's word: not_installed | disabled | stopped | starting | running | unknown
         bool serviceInstallable = false; // the account can install it (an administrator's); else it is not offered (GitHub #52)
+        bool serviceBinaryMissing = false; // WinShunService.exe missing on disk (e.g. quarantined by antivirus, GitHub #860)
         bool serviceUnsafeLocation = false; // installed from a user-writable folder (an old portable copy): offer to repair
         bool serviceUnreachable = false; // installed and running in SCM, wanted, yet failed to connect or protocol mismatched
         bool serviceBusy = false; // --install / --uninstall running
@@ -824,6 +841,7 @@ public:
     bool indexServiceBusy() const { return m_indexAccessState.serviceBusy; }
     QString indexServiceState() const { return m_indexAccessState.serviceState; }
     bool indexServiceInstallable() const { return m_indexAccessState.serviceInstallable; }
+    bool indexServiceBinaryMissing() const { return m_indexAccessState.serviceBinaryMissing; }
     bool indexServiceUnsafeLocation() const { return m_indexAccessState.serviceUnsafeLocation; }
     bool indexServiceUnreachable() const { return m_indexAccessState.serviceUnreachable; }
     QString indexServiceMessage() const { return m_indexAccessState.serviceMessage; }
@@ -934,6 +952,7 @@ public:
     QStringList uiFonts() const;
     bool uiFontAvailable() const;
     QString uiFontPreview() const;
+    int uiFontPreviewWeight() const;
     bool fontRestartRequired() const;
     void setUiFont(const QString& family);
     void setUiSize(const QString& size);
@@ -972,6 +991,7 @@ public:
     void setUsageReport(bool on);
     bool restartRequired() const { return Settings::resolveRenderer(m_settings.renderer) != m_runningRenderer; }
     bool isDefault() const;
+    QString pluginFolder() const { return m_pluginFolder; }
     QString dataFolder() const { return Settings::dataDir(); }
     QString diagnosticsStatus() const { return m_diagnosticsStatus; }
     bool diagnosticsBusy() const { return m_diagnosticsBusy; }
@@ -1191,12 +1211,14 @@ public:
     void setMaxRows(int rows);
     bool favoritesOnStart() const { return m_settings.favoritesOnStart; }
     void setFavoritesOnStart(bool on);
-    bool favoriteTiles() const { return m_settings.favoriteTiles; }
-    void setFavoriteTiles(bool on);
+    QString favoriteStyle() const { return m_settings.favoriteStyle; }
+    void setFavoriteStyle(const QString& style);
+    bool favoriteTiles() const { return m_settings.favoriteTiles(); }
+    bool favoriteIconsOnly() const { return m_settings.favoriteIconsOnly(); }
     int favoriteTileLines() const { return m_settings.favoriteTileLines; }
     void setFavoriteTileLines(int lines);
-    bool clearOnOpen() const { return m_settings.clearOnOpen; }
-    void setClearOnOpen(bool on);
+    int clearAfterMinutes() const { return m_settings.clearAfterMinutes; }
+    void setClearAfterMinutes(int minutes);
     QString openMode() const { return m_settings.openMode; }
     void setOpenMode(const QString& mode);
     bool autoPanelForContent() const { return m_settings.autoPanelForContent; }
@@ -1501,6 +1523,9 @@ public:
     Q_INVOKABLE void clearHistory() { emit historyClearRequested(); }
     Q_INVOKABLE void resetLauncherWidth() { emit launcherWidthResetRequested(); }
     Q_INVOKABLE void openDataFolder();
+    Q_INVOKABLE void measurePlugins();
+    Q_INVOKABLE void choosePluginFolder(bool reset);
+    Q_INVOKABLE void finishPluginMove(bool confirmed);
     Q_INVOKABLE void exportDiagnostics();
     Q_INVOKABLE void learnDialogRule(); // a rule for the window the user brings to the front next
     Q_INVOKABLE void openDialogRules(); // dialogs.json in the editor
@@ -1617,6 +1642,8 @@ signals:
     void monitorChanged();
     void giveBackMemoryRequested();
     void pagesWentAway();
+    void pluginStorageChanged();
+    void pluginMoveRequested(const QString& target);
     void indexFolderChanged();
     void recordingHotkeyChanged(); // the app suspends its hotkeys meanwhile
     void autostartChanged();
@@ -1712,6 +1739,7 @@ private:
     QString m_dropPieHotkeyError;
     QString m_settingsHotkeyError;
     QString m_previewHotkeyError;
+    QString m_dialogJumpHotkeyError;
     QString m_openHotkeyError;
     QString m_fileActionError;
     QString m_numberKeysNote;
@@ -1739,6 +1767,10 @@ private:
     QString m_contentIndexTone = QStringLiteral("ok");
     double m_contentIndexProgress = -1;
     HealthMonitor* m_monitor = nullptr; // App's
+    QString m_pluginFolder;
+    QString m_pluginSize, m_pluginTarget, m_pluginProblem;
+    int m_pluginCheck = 0;
+    bool m_measuringPlugins = false;
     IndexFolderState m_indexFolderState;
     IndexAccessState m_indexAccessState;
     QStringList m_fileManagers {QStringLiteral("explorer")};

@@ -45,6 +45,7 @@
 #include "Secrets.h"
 #include "ServiceVolumeAccess.h"
 #include "ShortcutAgain.h"
+#include "HotkeyTiming.h"
 #include "SettingsEditor.h"
 #include "SystemCatalog.h"
 #include "Tools.h"
@@ -60,6 +61,7 @@
 #include "platform/ExternalPreview.h"
 #include "platform/FileDialog.h"
 #include "platform/FileManagers.h"
+#include "platform/FolderViewHit.h"
 #include "platform/Foreground.h"
 #include "platform/Http.h"
 #include "platform/IniStore.h"
@@ -74,6 +76,7 @@
 #include "CaptureSurfaceProtocol.h"
 #include "platform/ServiceDialogNav.h"
 #include "platform/ServiceKeyListener.h"
+#include "platform/TypeToSearch.h"
 #include "platform/Shell.h"
 #include "SwitchPlugin.h"
 #include "platform/TaskbarSearch.h"
@@ -146,6 +149,16 @@ void App::applyKeyListener(bool force)
         if (listenTo != 0) {
             // Called on the listener thread: hop to the GUI thread.
             KeyListener::Callbacks callbacks;
+            callbacks.spacePassed = [this](HWND front, DWORD time) {
+                // Keep ordinary typing in other applications off the GUI queue.
+                if (!front || (!folderview::isOpusLister(front) && !folderview::isShellFileDialog(front)
+                        && folderview::classifyWindow(front).surface == folderview::Surface::None))
+                    return;
+                QMetaObject::invokeMethod(this, [this, front, time] {
+                    if (m_typing && m_settings.spacePreview)
+                        m_typing->checkSpace(front, time);
+                }, Qt::QueuedConnection);
+            };
             if (doubleTap)
                 callbacks.doubleCtrl = [this](const KeyListener::Tap& tap) {
                     // A program made the taps: which keys came, for "it opens by itself".
@@ -285,8 +298,29 @@ void App::onPlainHotkey(std::uint32_t vk, bool sent)
     }
 }
 
+QString App::listenForCopilot()
+{
+    m_copilotKey = std::make_unique<CopilotKey>([this](DWORD time) {
+        QMetaObject::invokeMethod(this, [this, time] {
+            if (!m_copilotKey || recordingHotkey())
+                return;
+            const auto pressedAt = tickTime(time, ::GetTickCount64());
+            beginTrigger(TriggerSource::Hotkey, pressedAt);
+            toggleLauncher(true, pressedAt);
+        }, Qt::QueuedConnection);
+    });
+    const DWORD error = m_copilotKey->error();
+    if (!error)
+        return {};
+    m_copilotKey.reset();
+    qWarning("Copilot key: listener installation failed (error %lu)", error);
+    diagnostics::record(u"copilot-key"_s, {{u"stage"_s, u"install"_s}, {u"error"_s, static_cast<qint64>(error)}});
+    return tr("无法监听 Copilot 键（错误 %1）。请重新录制或换一个快捷键。若仍有问题，请导出 WinShun-diagnostics.zip。").arg(error);
+}
+
 void App::applyHotkey()
 {
+    m_copilotKey.reset();
     m_messages->unregisterHotkey(kHotkeyId);
     m_messages->unregisterHotkey(kPanelHotkeyId);
     m_messages->unregisterHotkey(kSettingsHotkeyId);
@@ -297,11 +331,16 @@ void App::applyHotkey()
         const QString chord = raw.trimmed();
         QString error;
         if (!chord.isEmpty() && !m_messages->registerHotkey(id, chord)) {
+            const DWORD reason = ::GetLastError();
             UINT modifiers = 0;
             UINT vk = 0;
-            error = MessageWindow::parseHotkey(chord, &modifiers, &vk)
-                ? hotkeyTakenMessage(chord)
-                : tr("无法识别“%1”，请重新设置。").arg(chord);
+            if (!MessageWindow::parseHotkey(chord, &modifiers, &vk))
+                error = tr("无法识别“%1”，请重新设置。").arg(chord);
+            else if (id == kHotkeyId && reason == ERROR_HOTKEY_ALREADY_REGISTERED
+                && hotkeys::isCopilot(chord) && hotkeyHolder(chord).isEmpty() && m_keyListenerMode >= 0)
+                error = listenForCopilot();
+            else
+                error = hotkeyTakenMessage(chord);
         }
         noteApplyProblem(settingKey, error);
         if (!settingsShown() && !error.isEmpty() && !m_aiApplying)
@@ -314,7 +353,7 @@ void App::applyHotkey()
     // comes (docs/pitfalls.md): the one AdminTapHint names.
     UINT hotkeyModifiers = 0;
     UINT hotkeyKey = 0;
-    m_hotkeyOverAdmin = !hotkey.isEmpty() && hotkeyError.isEmpty()
+    m_hotkeyOverAdmin = !m_copilotKey && !hotkey.isEmpty() && hotkeyError.isEmpty()
         && MessageWindow::parseHotkey(hotkey, &hotkeyModifiers, &hotkeyKey)
         && (hotkeyModifiers & (MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN)) != 0;
     const QString panelError = registerChord(kPanelHotkeyId, m_settings.panelHotkey, u"Launcher/PanelHotkey"_s);
@@ -803,6 +842,7 @@ void App::applyRecordingHotkey()
     applyPluginHotkeysSuspended();
     applyCommandHotkeys();
     applyFavoriteHotkeys(); // last: a favorite's keys are not a command's
+    updateDialogHotkey();
 }
 
 void App::applyFavoriteHotkeys()
@@ -953,6 +993,8 @@ void App::setPluginHotkeyErrors(const QString& owner, const QJsonObject& errors)
 
 QString App::hotkeyHolder(const QString& keys) const
 {
+    if (m_copilotKey && hotkeys::isCopilot(keys))
+        return tr("“呼出搜索框”");
     if (const int id = m_messages ? m_messages->hotkeyHolder(keys) : 0) {
         if (id == kHotkeyId)
             return tr("“呼出搜索框”");
@@ -1151,7 +1193,7 @@ QVariantList App::entryHotkeyRows() const
         const QString error = m_entryHotkeyRefused.first == c->id ? m_entryHotkeyRefused.second
                                                                    : m_entryHotkeyErrors.value(c->id);
         rows.append(QVariantMap {{u"id"_s, c->id}, {u"title"_s, title}, {u"detail"_s, detail},
-            {u"hotkey"_s, c->hotkey}, {u"error"_s, error}});
+            {u"hotkey"_s, c->hotkeyText()}, {u"local"_s, c->panelOnly()}, {u"error"_s, error}});
     }
     return rows;
 }
@@ -1576,14 +1618,28 @@ void App::updateDoubleTapActions()
     m_settingsEditor->setDoubleTapPluginActions(actions);
 }
 
-bool App::invokePluginAction(QStringView encoded)
+bool App::notifyPluginHotkey(const QString& owner, const QString& key, std::uint64_t pressedAt)
+{
+    const auto sent = ::GetTickCount64();
+    const bool accepted = m_pluginHost && m_pluginHost->notify(owner, u"hotkey"_s,
+        HotkeyTiming::notification(key, static_cast<qint64>(pressedAt), static_cast<qint64>(sent)), true);
+    // The host can say when it queued a notification, not when the plugin acted on it.
+    const auto done = ::GetTickCount64();
+    if (pressedAt <= sent && m_pluginHotkeyNotes.take(!accepted || done - pressedAt >= 100, done)) {
+        diagnostics::record(u"plugin-hotkey"_s, {{u"plugin"_s, owner}, {u"accepted"_s, accepted},
+            {u"host_queue_ms"_s, static_cast<qint64>(sent - pressedAt)}, {u"notify_ms"_s, static_cast<qint64>(done - sent)}});
+    }
+    return accepted;
+}
+
+bool App::invokePluginAction(QStringView encoded, std::uint64_t pressedAt)
 {
     const auto action = doubletap::decode(encoded);
     if (action.plugin.isEmpty())
         return false;
     const auto found = m_pluginTapActions.find(action.plugin);
     return m_pluginHost && found != m_pluginTapActions.end() && found->second.contains(action.key)
-        && m_pluginHost->notify(action.plugin, u"hotkey"_s, {{u"key"_s, action.key}}, true);
+        && notifyPluginHotkey(action.plugin, action.key, pressedAt);
 }
 
 void App::runTrayAction(const QString& action, std::uint64_t pressedAt)
@@ -1633,7 +1689,7 @@ void App::runTrayAction(const QString& action, std::uint64_t pressedAt)
                               : tr("复制的内容会重新记入剪贴板历史。"));
         return;
     }
-    if (!invokePluginAction(action)) {
+    if (!invokePluginAction(action, pressedAt)) {
         m_messages->showNotification(tr("托盘图标动作暂不可用"),
             tr("请启用对应插件，并在“系统整合 › 任务栏”中重新选择托盘点击操作。"));
     }
@@ -1649,7 +1705,8 @@ void App::onDoubleCtrl(const KeyListener::Tap& tap)
         TriggerJournal::Told {tap.from == KeyListener::Tap::From::Helper  ? "helper"
                 : tap.from == KeyListener::Tap::From::OwnBackup ? "own-backup"
                                                                 : "own",
-            static_cast<std::int64_t>(static_cast<std::int32_t>(tap.toldAt - tap.time)), tap.queuedMs, tap.keys});
+            static_cast<std::int64_t>(static_cast<std::int32_t>(tap.toldAt - tap.time)), tap.queuedMs, tap.keys,
+            tap.firstPress ? std::optional(tap.time - *tap.firstPress) : std::nullopt});
     ForegroundFacts facts = foreground::facts();
     // Hidden by Windows as the user typed ("hide pointer while typing"),
     // not by a game: the mouse is not taken (GitHub #111).
@@ -1664,7 +1721,7 @@ void App::onDoubleCtrl(const KeyListener::Tap& tap)
         }
         if (m_settings.doubleTapAction != u"launcher") {
             m_triggers->decided("plugin-action");
-            if (!invokePluginAction(m_settings.doubleTapAction)) {
+            if (!invokePluginAction(m_settings.doubleTapAction, pressedAt)) {
                 m_messages->showNotification(tr("双击动作暂不可用"),
                     tr("请启用对应插件，并在“快捷键”的双击设置中重新选择动作。"));
             }
@@ -1687,7 +1744,8 @@ void App::onDoubleCtrl(const KeyListener::Tap& tap)
             | (facts.exclusiveFullScreen ? TriggerJournal::kExclusive : 0)
             | (facts.cursorHidden ? TriggerJournal::kHidden : 0) | (facts.cursorConfined ? TriggerJournal::kConfined : 0)
             | (facts.cursorCaptured ? TriggerJournal::kCaptured : 0)
-            | (facts.cursorHiddenByTyping ? TriggerJournal::kTyping : 0)));
+            | (facts.cursorHiddenByTyping ? TriggerJournal::kTyping : 0)),
+        facts.program);
     const QString key = facts.program + u' ' + QString::number(static_cast<int>(reason));
     if (!m_doubleCtrlIgnoredLogged.contains(key)) {
         m_doubleCtrlIgnoredLogged.append(key);
@@ -1963,13 +2021,13 @@ void App::adminDialogFront(HWND dialog)
     m_messages->showNotification(tr("“%1”以管理员身份运行").arg(admintap::shortTitle(who)), text, std::move(onClick));
 }
 
-// Tessoa's own Open or Save window, shown in place of Windows' for a program
-// (filedialog::isTessoaPicker): nothing can take it to a folder, so Ctrl+G and
-// going by itself do nothing there, and the bar under it only copies paths and
-// says why. In the log and the journal once a program a run. Told once ever
-// in a notification when it matters (Ctrl+G or going by itself is on) and the
-// bar is not there to say so, after a moment in front, if the tray icon is
-// there to show it.
+// Older or elevated Tessoa Open or Save window, shown in place of Windows' for
+// a program (filedialog::isTessoaPicker): nothing can take it to a folder, so
+// Ctrl+G and going by itself do nothing there, and the bar under it only copies
+// paths and says why. In the log and the journal once a program a run. Told
+// once ever in a notification when it matters (Ctrl+G or going by itself is on)
+// and the bar is not there to say so, after a moment in front, if the tray icon
+// is there to show it.
 void App::tessoaPickerFront(HWND dialog)
 {
     const HWND owner = ::GetWindow(dialog, GW_OWNER);
@@ -1984,7 +2042,7 @@ void App::tessoaPickerFront(HWND dialog)
         const bool bar = barSays();
         diagnostics::record(u"tessoa-picker"_s, {{u"program"_s, program}, {u"following"_s, following}, {u"bar"_s, bar}});
         const QString line = u"File dialog of %1: Tessoa's own window (Tessoa takes over Open and Save). It cannot be "
-                             u"taken to a folder: no Ctrl+G, no going by itself; %2"_s.arg(
+                             u"taken to a folder: no jump shortcut, no going by itself; %2"_s.arg(
                                  program.isEmpty() ? u"a program"_s : program,
                                  bar ? u"the bar under it copies paths"_s : u"no bar under it (off for it)"_s);
         if (following) // what was asked for does not happen: in the log as it is by default
@@ -2036,7 +2094,7 @@ void App::rustyfilesStateOff()
         m_settingsEditor->setSettings(m_settings); // its copy must not forget it with its next change
     m_backup->soon();
     m_messages->showNotification(tr("读取 Rustyfiles 打开的文件夹"),
-        tr("在 Rustyfiles 的“设置 › 高级”里打开“Let scripts read the open folders”，Ctrl+G 和对话框的建议就能用上它打开的文件夹。"));
+        tr("在 Rustyfiles 的“设置 › 高级”里打开“Let scripts read the open folders”，对话框跳转和建议就能用上它打开的文件夹。"));
 }
 
 // The panel's own hotkey (GitHub #206). Pressed again with the panel up and

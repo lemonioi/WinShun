@@ -530,6 +530,26 @@ private slots:
     }
 
     // A history from before entries had shortcuts: the column is added.
+    void panelLetterSurvivesReopen()
+    {
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart));
+        const auto id = store.add(text(u"固定电话"_s), kStart);
+        const auto group = store.addGroup(u"报表"_s);
+        store.setGroup(std::span(&id, 1), group);
+        QVERIFY(store.setHotkey(id, u"P"_s));
+        store.close();
+        QVERIFY(store.open(kStart + 1));
+        QCOMPARE(store.hotkeyEntry(u"p"_s), id);
+        QCOMPARE(store.clip(id)->group, group);
+        // An older build must never register P system-wide.
+        QCOMPARE(store.clip(id)->hotkey, u"local:P"_s);
+        QVERIFY(store.setHotkey(id, u"Ctrl+Alt+P"_s));
+        QCOMPARE(store.hotkeyEntry(u"P"_s), 0);
+        QCOMPARE(store.hotkeyEntry(u"Ctrl+Alt+P"_s), id);
+    }
+
     void hotkeyColumnAddedToAnOldHistory()
     {
         QTemporaryDir dir;
@@ -759,6 +779,31 @@ private slots:
         QCOMPARE(ClipMatcher(u"net e"_s).spans(u"cabinet"), (Spans {{4, 3}, {5, 1}})); // nowhere else: inside it
     }
 
+    void pinyinInLongEntries()
+    {
+        const ClipMatcher matcher(u"hy"_s);
+        // 会议 straddles the old 512-code-point buffer. Highlight offsets
+        // are UTF-16 units, including both halves of the preceding emoji.
+        Clip clip;
+        clip.text = QString(510, u'.') + u"📅会议"_s;
+        QVERIFY(matcher.matches(clip));
+        using Spans = QList<std::pair<qsizetype, qsizetype>>;
+        QCOMPARE(matcher.spans(clip.text), (Spans {{512, 2}}));
+        QVERIFY(matcher.spans(u"会📅议").isEmpty());
+
+        clip.kind = ClipKind::Image;
+        clip.ocr = QString(4094, u'.') + u"会议"_s;
+        QVERIFY(matcher.matches(clip));
+        clip.ocr.prepend(u'.'); // only the first 4096 UTF-16 units are searched by pinyin
+        QVERIFY(!matcher.matches(clip));
+        QVERIFY(ClipMatcher(u"会议"_s).matches(clip));
+        clip.ocr = QString(4095, u'.') + u"HY"_s;
+        QVERIFY(matcher.matches(clip)); // literal text can cross that boundary
+        clip.ocr = u"DiſK"_s;
+        QVERIFY(ClipMatcher(u"disk"_s).matches(clip));
+        QCOMPARE(matcher.spans(u"会议 HY"), (Spans {{3, 2}})); // the literal is highlighted first
+    }
+
     // "固定" listed first in its own order (pinnedFirst), a group in its own
     // order, moved by the user; pasting or copying again does not move them.
     void pinnedFirstAndOwnOrder()
@@ -948,6 +993,9 @@ private slots:
             // No longer than a line of the list.
             store.setNote(other, QString(200, u'注'));
             QCOMPARE(store.clip(other)->note.size(), ClipStore::kNoteLength);
+            const QString note(ClipStore::kNoteLength - 1, u'注');
+            store.setNote(other, note + u"📅"_s);
+            QCOMPARE(store.clip(other)->note, note);
             store.setNote(other, u"   "_s); // empty: none
             QVERIFY(store.clip(other)->note.isEmpty());
             store.setNote(987654, u"nobody's"_s); // no such entry: nothing happens
@@ -1152,7 +1200,9 @@ private slots:
         QTemporaryDir dir;
         qint64 kept = 0;
         qint64 group = 0;
-        QString longText(ClipStore::kTextInMemory + 10, u'字');
+        const QString prefix(ClipStore::kTextInMemory - 1, u'字');
+        const QString longText = prefix + u"📅会议原文"_s;
+        QString before;
         {
             ClipStore store(dir.path());
             QVERIFY(store.open(kStart));
@@ -1160,7 +1210,8 @@ private slots:
             formatted.html = "Version:0.9\r\n<b>粗体</b>";
             formatted.rtf = "{\\rtf1 \\b 粗体}";
             kept = store.add(formatted, kStart);
-            store.add(text(longText), kStart + 1);
+            const auto added = store.add(text(longText), kStart + 1);
+            before = store.clip(added)->text;
             group = store.addGroup(u"常用回复"_s);
             QVERIFY(group > ClipStore::kPinned);
             store.setGroup(std::span(&kept, 1), group);
@@ -1182,7 +1233,11 @@ private slots:
         // Only the start of a long text is kept in memory; pasting reads all of it.
         const Clip& big = store.clips().front();
         QVERIFY(big.truncated());
-        QCOMPARE(big.text.size(), ClipStore::kTextInMemory);
+        // SQLite counts code points, QString counts UTF-16 units. The
+        // preview must stop before the same whole character on reopening.
+        QCOMPARE(big.text.size(), prefix.size());
+        QCOMPARE(big.text, prefix);
+        QCOMPARE(before, prefix);
         QCOMPARE(store.payload(big.id).text, longText);
 
         // Removed and put back, as it was.
@@ -1193,6 +1248,7 @@ private slots:
         store.restore(std::move(removed));
         QCOMPARE(store.clips().size(), std::size_t(2));
         QCOMPARE(store.clips().front().textLength, longText.size());
+        QCOMPARE(store.payload(store.clips().front().id).text, longText);
         QCOMPARE(store.clip(kept)->group, group);
         QCOMPARE(store.payload(kept).rtf, QByteArray("{\\rtf1 \\b 粗体}"));
 
@@ -2525,6 +2581,46 @@ private slots:
         store.close();
         QVERIFY(store.open(kStart + 3));
         QVERIFY(!store.clip(imgId)->project);
+    }
+
+    // Moving entries into a group skips those already in it so their existing
+    // order stays intact, while newly moved entries land at the top in order.
+    void setGroupSkipsAlreadyGroupedAndPreservesOrder()
+    {
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart));
+        const qint64 work = store.addGroup(u"工作"_s);
+        const qint64 a = store.add(text(u"甲"_s), kStart + 1);
+        const qint64 b = store.add(text(u"乙"_s), kStart + 2);
+        const qint64 c = store.add(text(u"丙"_s), kStart + 3);
+        const qint64 d = store.add(text(u"丁"_s), kStart + 4);
+        const qint64 initial[] {a, b};
+        store.setGroup(initial, work);
+        const qint64 rankA = store.clip(a)->rank;
+        const qint64 rankB = store.clip(b)->rank;
+
+        // Re-moving already grouped entries alone is a no-op.
+        store.setGroup(initial, work);
+        QCOMPARE(store.clip(a)->rank, rankA);
+        QCOMPARE(store.clip(b)->rank, rankB);
+
+        // Mixed selection (c ungrouped, b already in work, d ungrouped):
+        // c and d land above a and b, while a and b keep their original ranks.
+        const qint64 mixed[] {c, b, d};
+        store.setGroup(mixed, work);
+        QCOMPARE(store.clip(a)->rank, rankA);
+        QCOMPARE(store.clip(b)->rank, rankB);
+        QCOMPARE(texts(store, store.find({ClipFilter::Category::Group, work, {}})),
+            (QStringList {u"丙"_s, u"丁"_s, u"甲"_s, u"乙"_s}));
+
+        // Moving back to 0 leaves the group.
+        const qint64 leave[] {c, d};
+        store.setGroup(leave, 0);
+        QCOMPARE(store.clip(c)->group, 0);
+        QCOMPARE(store.clip(d)->group, 0);
+        QCOMPARE(texts(store, store.find({ClipFilter::Category::Group, work, {}})),
+            (QStringList {u"甲"_s, u"乙"_s}));
     }
 };
 

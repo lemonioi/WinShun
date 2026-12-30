@@ -152,7 +152,7 @@ public:
         std::function<void(spacepreview::Act act, HWND root, HWND tab, unsigned vk)> preview;
         // Space pressed while Explorer, Opus or the desktop was in front, and
         // not taken for a preview: privacy-safe reason for diagnostics (#831).
-        // At most once per reason per run. On the hook's thread.
+        // Repeats throttled on the hook's thread and in QuickLook.
         struct PreviewIgnored {
             const char* why = "";
             const char* surface = "";
@@ -240,6 +240,7 @@ public:
     // Win顺's own windows leaves or enters the foreground without an external
     // EVENT_SYSTEM_FOREGROUND, GitHub #770). Any thread.
     void checkFront() noexcept;
+    void checkSpace(HWND front, DWORD time) noexcept;
     // Whether WH_KEYBOARD_LL is currently installed (diagnostics / tests).
     bool isHooked() const noexcept { return m_hooked.load(std::memory_order_acquire); }
     // Snapshot for summary.json (any thread, lock-free; no titles or paths).
@@ -249,7 +250,9 @@ public:
         bool frontOurs = false;
         bool explorerFront = false;
         bool opusFront = false;
+        bool paneFront = false;
         bool desktopFront = false;
+        bool dialogFront = false;
         bool waitingBehind = false;
         unsigned routed = 0;
         unsigned previewState = 0;
@@ -262,7 +265,9 @@ public:
             .frontOurs = m_diagFrontOurs.load(std::memory_order_relaxed),
             .explorerFront = m_diagExplorerFront.load(std::memory_order_relaxed),
             .opusFront = m_diagOpusFront.load(std::memory_order_relaxed),
+            .paneFront = m_diagPaneFront.load(std::memory_order_relaxed),
             .desktopFront = m_diagDesktopFront.load(std::memory_order_relaxed),
+            .dialogFront = m_diagDialogFront.load(std::memory_order_relaxed),
             .waitingBehind = m_diagBehind.load(std::memory_order_relaxed),
             .routed = m_routed.load(std::memory_order_relaxed),
             .previewState = m_previewState.load(std::memory_order_relaxed),
@@ -281,12 +286,14 @@ private:
     bool handlePaste(bool press); // V with Ctrl alone held, or let go; true: taken
     bool handlePreviewKey(UINT vk, bool press); // 空格预览's; true: taken
     void lookAtFront(); // at a key: another window in front than the one last seen, with no event to say so
+    void spacePassed(HWND front, DWORD time);
     bool explorerFocused(HWND& tab) const; // the view of m_explorer's folder has the focus: its tab
     bool opusFocused(HWND& tab) const;
     bool paneFocused(); // its main window in front, no menu, not known to be typed in elsewhere
     bool dialogFocused(HWND& view) const; // m_dialog's file list has the focus: it
     void watchFocusProcess(DWORD process); // EVENT_OBJECT_FOCUS while OneCommander, Arke or an attached desktop is in front
     void watchOwnFront(bool on); // EVENT_OBJECT_HIDE/MINIMIZESTART while our window is in front with m_behind waiting (#770)
+    void stopDialogCheck(); // cancel delayed #32770 shell-dialog recheck timer
     bool sourceFocused() const; // keys returned only to their original file display
     folderview::DesktopFocus desktopFocus(HWND& focusWindow); // m_desktop is in front and ready for desktop typing/paste
     void foregroundChanged(HWND window, HWND named); // window: in front now; named: the event's
@@ -298,6 +305,7 @@ private:
     HWND openedBehind(HWND front) const; // one that came to wait behind another before the start, or none
     bool wantsHook() const; // something in front or waiting behind whose keys count, or keys are held
     void setHooked(bool hooked);
+    bool installHook();
     searchtyping::Hold::Front front() const;
     void apply(searchtyping::Hold::Step step);
     void handOverHeld(); // handOver, on the hook's thread
@@ -322,11 +330,15 @@ private:
     std::atomic<bool> m_diagFrontOurs = false;
     std::atomic<bool> m_diagExplorerFront = false;
     std::atomic<bool> m_diagOpusFront = false;
+    std::atomic<bool> m_diagPaneFront = false;
     std::atomic<bool> m_diagDesktopFront = false;
+    std::atomic<bool> m_diagDialogFront = false;
     std::atomic<bool> m_diagBehind = false;
 
     // The hook's thread only.
     HHOOK m_hook = nullptr;
+    std::optional<DWORD> m_lastSpace;
+    DWORD m_ignoreSince = 0;
     std::uint32_t m_reportedIgnoreMask = 0; // bit per why, for Callbacks::previewIgnored
     HWND m_front = nullptr; // the window in front as last seen (foregroundChanged), whose the state below is
     bool m_frontOurs = false; // m_front belongs to Win顺's own process (never keep WH_KEYBOARD_LL without RawInputAside, #770)
@@ -337,6 +349,9 @@ private:
     HWINEVENTHOOK m_ownHideHook = nullptr;
     HWINEVENTHOOK m_ownMinHook = nullptr;
     UINT_PTR m_ownFrontCheckTimer = 0;
+    int m_ownFrontCheckAttempts = 0;
+    UINT_PTR m_dialogCheckTimer = 0;
+    int m_dialogCheckAttempts = 0;
     bool m_startInFront = false;
     HWND m_explorer = nullptr; // the Explorer folder window in front, when typing there counts
     HWND m_opus = nullptr; // the Opus lister in front, while typing or Space there is wanted

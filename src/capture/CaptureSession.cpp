@@ -529,6 +529,14 @@ void CaptureSession::setLastTools(const QStringList& names)
         emit lastToolsChanged();
 }
 
+void CaptureSession::setToolbarHidden(bool hidden)
+{
+    if (!m_active || m_selection.screen < 0)
+        hidden = false;
+    if (std::exchange(m_toolbarHidden, hidden) != hidden)
+        emit toolbarHiddenChanged();
+}
+
 void CaptureSession::setToolHintSeen(bool seen)
 {
     if (std::exchange(m_toolHintSeen, seen) != seen)
@@ -598,13 +606,16 @@ QVariantList CaptureSession::codeMarks() const
     return marks;
 }
 
-void CaptureSession::readCode(int index)
+void CaptureSession::readCode(int index, int modifiers)
 {
     const QList<QrCode>& codes = m_codes.codes();
     if (!m_active || index < 0 || index >= codes.size())
         return;
-    m_pickedCode = codes[index].text;
-    finish(Action::Qr);
+    const QString& text = codes[index].text;
+    // Only an explicit Ctrl+click on this mark may bypass the results panel.
+    const QString link = modifiers == Qt::ControlModifier ? qrLink(text) : QString();
+    m_pickedCode = link.isEmpty() ? text : link;
+    finish(link.isEmpty() ? Action::Qr : Action::OpenQrLink);
 }
 
 void CaptureSession::retireAnnotation()
@@ -673,6 +684,7 @@ void CaptureSession::begin(std::vector<CaptureScreen*> screens, Windows windows)
     if (std::exchange(m_toolbarSecondRowExpanded, false))
         emit toolbarSecondRowExpandedChanged();
     setRatio({}); // a shape is held for the capture it was chosen in
+    setCornerRadius(m_defaultCornerRadius);
     if (std::exchange(m_toolbarHidden, false))
         emit toolbarHiddenChanged();
     m_pickedCode.clear();
@@ -887,7 +899,7 @@ void CaptureSession::end()
     if (std::exchange(m_toolbarSecondRowExpanded, false))
         emit toolbarSecondRowExpandedChanged();
     setRatio({});
-    setCornerRadius(0);
+    setCornerRadius(m_defaultCornerRadius);
     const QuickMode previousMode = std::exchange(m_quickMode, QuickMode::None);
     if (previousMode != QuickMode::None) {
         emit quickModeChanged();
@@ -2187,8 +2199,7 @@ bool CaptureSession::key(int key, Qt::KeyboardModifiers modifiers)
     case Qt::Key_H:
         if (ctrl || busy || m_selection.screen < 0)
             return false;
-        m_toolbarHidden = !m_toolbarHidden;
-        emit toolbarHiddenChanged();
+        setToolbarHidden(!m_toolbarHidden);
         return true;
     case Qt::Key_Z:
         // Ctrl+Z after Esc put the annotations down: pick them up again.
@@ -2239,6 +2250,13 @@ bool CaptureSession::key(int key, Qt::KeyboardModifiers modifiers)
             return false;
         if (!busy)
             finish(Action::Formula);
+        return true;
+    case Qt::Key_T:
+        // Shift+T: 截图翻译 in place (T alone is the text annotation tool).
+        if (!plain || !shift)
+            return false;
+        if (!busy)
+            finish(Action::OcrTranslate);
         return true;
     case Qt::Key_Comma:
     case Qt::Key_Less:
@@ -2565,6 +2583,10 @@ void CaptureSession::finish(Action action)
         showNotice(tr("截图晾衣绳已关闭，在截图设置里打开后才能挂"));
         return;
     }
+    if (action == Action::Record && m_recordingActive) {
+        showNotice(tr("正在录屏，请先结束当前录屏"));
+        return;
+    }
     // A save folder chosen: Save (button, key, mouse) goes straight into it,
     // as before 0.18; 另存为… asks. Past here Save means the picker (#194).
     if (action == Action::Save && saveDirect())
@@ -2645,6 +2667,28 @@ bool CaptureSession::roundsPicture(Action action)
     default:
         return false;
     }
+}
+
+bool CaptureSession::autoSavesPicture(Action action, bool ocrOnly)
+{
+    if (ocrOnly)
+        return false;
+    switch (action) {
+    case Action::Copy:
+    case Action::CopyPin:
+    case Action::Pin:
+    case Action::Hang:
+        return true;
+    default:
+        return false;
+    }
+}
+
+void CaptureSession::setDefaultCornerRadius(int pixels)
+{
+    m_defaultCornerRadius = std::clamp(pixels, 0, kMaxCornerRadius);
+    if (!m_active)
+        setCornerRadius(m_defaultCornerRadius);
 }
 
 void CaptureSession::setCornerRadius(int pixels)

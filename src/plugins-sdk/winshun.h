@@ -745,6 +745,7 @@ struct Query {
     std::vector<std::string> match; // a regex trigger's groups
     int limit = 200;
     Json filters = Json::Object {}; // search-panel bounds; absent fields mean no restriction
+    bool acceptPartial = false; // command caller accepts replacement snapshots before the final reply
 };
 
 // An action as Win顺 sends it.
@@ -908,7 +909,7 @@ public:
     // What the plugin was told at initialize (the language and the theme
     // follow Win顺's after it for a plugin with the "ui" permission).
     const Json& settings() const { return m_settings; }
-    const std::string& locale() const { return m_locale; } // zh | en | ru
+    const std::string& locale() const { return m_locale; } // zh | zh_TW | en | ru
     const std::string& theme() const { return m_theme; } // light | dark
     // "ui": themeSetting, corners, uiStyle, uiSize, transparency, renderer, and
     // nativeLook (the style's colours "#AARRGGBB" and radii; docs/plugins.md, 外观)
@@ -919,7 +920,7 @@ public:
     // non-ASCII name; empty before initialize.
     std::filesystem::path pluginPath() const { return fsPath(m_pluginDir); }
     std::filesystem::path dataPath() const { return fsPath(m_dataDir); }
-    bool chinese() const { return m_locale == "zh"; }
+    bool chinese() const { return m_locale.rfind("zh", 0) == 0; }
     // What this Win顺 can do for a plugin (initialize's capabilities).
     const Json& capabilities() const { return m_capabilities; }
 
@@ -997,9 +998,11 @@ public:
     // it when it changes, a second apart at most; an empty text takes it
     // away, and so does the process ending. Older Win顺 ignores it.
     void status(const std::string& text, double progress = -1, const std::string& tone = {},
-        const std::vector<std::pair<std::string, std::string>>& actions = {}, Json choiceAction = {})
+        const std::vector<std::pair<std::string, std::string>>& actions = {}, Json choiceAction = {}, int badge = 0)
     {
         Json::Object params {{"text", text}};
+        if (badge > 0)
+            params.emplace("badge", badge);
         if (progress >= 0)
             params.emplace("progress", progress);
         if (!tone.empty())
@@ -1092,6 +1095,10 @@ public:
 protected:
     // The plugin's answers. query() must be answered; the rest have defaults.
     virtual Items query(const Query& q) = 0;
+
+    // searchPlaceholder: {text, refreshMs?}. An opening, or a refresh while
+    // still visible. Never wait for the network in this callback.
+    virtual Json placeholder(const Json&) { return Json::Object{}; }
     // Enter (or another action) on an item: by default the item's `copy`
     // (else its title) is copied and the window closes.
     virtual Effects action(const ActionRequest& a)
@@ -1106,6 +1113,13 @@ protected:
     // A shortcut of registerHotkeys() was pressed: `key` as it was given.
     // Win顺 allows the plugin a window of its own in front for it.
     virtual void hotkey(const std::string& key) { (void)key; }
+    // The plugin's submenu of Win顺's tray menu (manifest `trayMenu`):
+    // return an array of `{id, title, checked, enabled, children}` items
+    // (or `{}` for a separator). Read memory only: Win顺 opens the menu a
+    // few milliseconds later.
+    virtual Json trayMenu() { return Json(Json::Array {}); }
+    // The user chose an item from trayMenu().
+    virtual void menu(const std::string& id) { (void)id; }
     // User interacted with a host-rendered UI window opened via openUi():
     // `event` carries windowId, type (click|change|submit|select|activate|
     // itemAction|tab|close), id, value, item, action, and values.
@@ -1253,6 +1267,7 @@ private:
             q.text = params["text"].toString();
             q.raw = params["raw"].toString();
             q.source = params["source"].toString();
+            q.acceptPartial = params["acceptPartial"].toBool();
             if (params["filters"].isObject()) q.filters = params["filters"];
             q.limit = static_cast<int>(params["limit"].toInt(200));
             for (const Json& group : params["match"].toArray())
@@ -1293,6 +1308,12 @@ private:
             appearanceChanged();
         } else if (method == "hotkey") {
             hotkey(params["key"].toString());
+        } else if (method == "placeholder") {
+            answer(placeholder(params));
+        } else if (method == "trayMenu") {
+            answer(Json::Object {{"items", trayMenu()}});
+        } else if (method == "menu") {
+            menu(params["id"].toString());
         } else if (method == "ui/event") {
             uiEvent(params);
         } else if (method == "pictureEdited") {

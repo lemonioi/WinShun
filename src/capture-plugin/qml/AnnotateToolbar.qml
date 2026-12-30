@@ -24,7 +24,7 @@ Item {
     property bool editor: false
     property bool movable: false
     property Item keyTarget: null
-    readonly property bool dragging: toolbarDrag.active
+    readonly property bool dragging: toolbarDrag.active || first.dragging || second.dragging
     property bool ocrAvailable: session ? session.ocrAvailable : false
     // The buttons the settings leave off (CaptureSession.hiddenButtons; the
     // editing window shows them all): their keys work all the same.
@@ -47,10 +47,16 @@ Item {
                     || (id === "collage" && !collageable)
                     || ((id === "round" || id === "cursor") && session === null)) // a capture's, not the editing window's
                 continue
-            const group = buttons.group(id.split("+")[0])
+            const members = id.split("+")
+            const group = buttons.group(members[0])
             if (last >= 0 && group !== last)
                 out.push("|")
-            out.push(id)
+            // Copy is a second way to read the same selection, never an extra
+            // toolbar slot. Follow OCR when moved, grouped or hidden (#912).
+            const ocr = members.indexOf("ocr")
+            if (session && ocrAvailable && ocr >= 0)
+                members.splice(ocr + 1, 0, "ocrcopy")
+            out.push(members.join("+"))
             last = group
         }
         return out
@@ -64,6 +70,8 @@ Item {
     property bool pinnable: true
     // 挂到晾衣绳 has a button: the 晾衣绳 is on (and in the editing window the picture is not a lent one).
     property bool hangable: session ? session.lineAvailable : false
+    // Opened from 晾衣绳: clicking the hanger button (or F4) updates that card in place; right-click hangs a new copy.
+    property bool fromLine: false
     // 加入拼图 has a button (#802): not in the editing window on a lent picture.
     property bool collageable: true
     // The toolbar's rows on the screen now (this one, and the style panel
@@ -91,6 +99,7 @@ Item {
         annot: bar.annot
         pin: bar.pin
         hangable: bar.hangable
+        fromLine: bar.fromLine
         collageable: bar.collageable
         pinEditKey: bar.pinEditKey
         pinEditFinishes: bar.pinEditFinishes
@@ -147,7 +156,8 @@ Item {
         if (kind >= 0)
             annot.tool = annot.tool === kind && !pick ? -1 : kind
         else
-            act({ ocr: CaptureSession.Ocr, table: CaptureSession.OcrTable, formula: CaptureSession.Formula, qr: CaptureSession.Qr }[id])
+            act({ ocr: CaptureSession.Ocr, ocrcopy: CaptureSession.OcrCopy, table: CaptureSession.OcrTable,
+                  formula: CaptureSession.Formula, qr: CaptureSession.Qr }[id])
     }
     function toolKeys(kind) {
         const t = annot ? annot.tools[kind] : null
@@ -195,8 +205,9 @@ Item {
         const fitsBelow = below + popup.height <= area.y + area.height
         const fitsAbove = above >= area.y
         const y = opensDown ? (fitsBelow || !fitsAbove ? below : above) : (fitsAbove || !fitsBelow ? above : below)
-        popup.x = Math.round(Math.max(area.x, Math.min(at.x - popup.width, area.x + area.width - popup.width)))
-        popup.y = Math.round(Math.max(area.y, Math.min(y, area.y + area.height - popup.height)))
+        const x = Math.round(Math.max(area.x, Math.min(at.x - popup.width, area.x + area.width - popup.width)))
+        const top = Math.round(Math.max(area.y, Math.min(y, area.y + area.height - popup.height)))
+        popup.setGeometry(x, top, popup.width, popup.height)
     }
 
     function shows(id) { return hidden.indexOf(id) < 0 }
@@ -204,6 +215,10 @@ Item {
     function snap(v) { return Math.round(v * dpr) / dpr }
     // Esc while the key list, or a button's list, is open closes it (CaptureOverlay asks first).
     function closeKeys() {
+        if (corners.visible) {
+            corners.dismiss()
+            return true
+        }
         if (familyMenu !== null && familyMenu.owner !== null) {
             familyMenu.dismiss()
             return true
@@ -237,6 +252,7 @@ Item {
             session.toolbarSecondRowExpanded = !session.toolbarSecondRowExpanded
     }
     onSecondShownChanged: {
+        corners.dismiss()
         if (!secondShown) {
             if (familyMenu !== null && familyMenu.owner !== null)
                 familyMenu.dismiss()
@@ -265,7 +281,7 @@ Item {
         Item {
             id: grip
             objectName: "captureToolbarGrip"
-            property string tipText: qsTr("按住拖动工具条")
+            property string tipText: qsTr("按住拖动工具条；可在“截图设置 › 工具条”调整顺序或隐藏按钮")
             property string tipKeys: ""
             visible: bar.movable
             width: bar.helpWidth
@@ -381,11 +397,77 @@ Item {
         sourceComponent: CaptureFamilyMenu {
             area: bar.Window.contentItem
             buttons: bar.buttons
-            keyOf: (id) => bar.buttons.isTool(id) ? bar.toolKeys(bar.buttons.toolKinds[id]) : ({ formula: "Shift+F", qr: "Q" })[id] ?? ""
+            keyOf: (id) => bar.buttons.isTool(id) ? bar.toolKeys(bar.buttons.toolKinds[id])
+                                                : ({ ocrcopy: "Shift+C", formula: "Shift+F", qr: "Q" })[id] ?? ""
             opensDown: bar.opensDown
             allowed: bar.visible && bar.enabled && !bar.keysOpen && !bar.dragging
             dpr: bar.dpr
             onPicked: (id) => bar.pressed(id, true)
+        }
+    }
+
+    CaptureButtonPopup {
+        id: corners
+        objectName: "captureCornerPopup"
+        parent: bar.Window.contentItem
+        area: bar.Window.contentItem
+        z: 891
+        nearSelection: bar.firstRow.includes("round")
+        centered: true
+        opensDown: bar.opensDown
+        allowed: bar.visible && bar.enabled && !bar.keysOpen && !bar.dragging && bar.session !== null
+        dpr: bar.dpr
+        width: Math.ceil(Math.max(caption.implicitWidth + 216, hint.implicitWidth + 24))
+        height: hint.y + hint.height + 8
+        interacting: radiusLoader.item?.pressed ?? false
+        onWheeled: (delta) => adjust(delta)
+
+        // Precision wheels can split one notch across events or combine several.
+        property int wheelRemainder: 0
+        onOwnerChanged: wheelRemainder = 0
+        function adjust(delta) {
+            if (!delta || interacting)
+                return
+            const total = wheelRemainder + delta
+            const steps = Math.trunc(total / 120)
+            wheelRemainder = total % 120
+            if (steps)
+                bar.session.setCornerRadius(bar.session.cornerRadius + steps)
+        }
+
+        Text {
+            id: caption
+            x: 12
+            y: bar.snap(22 - height / 2)
+            text: qsTr("圆角")
+            font.pixelSize: Theme.fontBody
+            color: Theme.text
+        }
+        Loader {
+            id: radiusLoader
+            active: corners.visible
+            x: caption.x + Math.ceil(caption.implicitWidth) + 10
+            y: 4
+            width: corners.width - x - 12
+            sourceComponent: SettingSlider {
+                label: caption.text
+                rail: Theme.controlBorder
+                dpr: bar.dpr
+                sliderFocusPolicy: Qt.NoFocus // Enter, arrows and Esc still belong to the selection
+                to: CaptureSession.MaxCornerRadius
+                unit: " px"
+                value: bar.session ? bar.session.cornerRadius : 0
+                onPreviewed: (value) => bar.session.setCornerRadius(value)
+                onCommitted: (value) => bar.session.setCornerRadius(value)
+            }
+        }
+        Text {
+            id: hint
+            x: caption.x
+            y: 40
+            text: qsTr("点击换档，滚轮微调，右键恢复直角")
+            font.pixelSize: Theme.fontCaption
+            color: Theme.subtext
         }
     }
 
@@ -472,6 +554,7 @@ Item {
             glyph: bar.buttons.glyphs.translate
             name: qsTr("翻译")
             tipText: qsTr("翻译：把图里的文字翻译好，贴在原来的位置；用“翻译”插件里设好的服务")
+            tipKeys: bar.editor ? "" : "Shift+T"
             onClicked: bar.act(CaptureSession.OcrTranslate)
         }
     }
@@ -536,14 +619,23 @@ Item {
     Component { // the corners of what this capture copies, saves or pins (CaptureSession.cornerRadius)
         id: roundPart
         ActionButton {
+            id: roundButton
             readonly property int radius: bar.session ? bar.session.cornerRadius : 0
             objectName: "captureToolbarRound"
             glyph: bar.buttons.glyphs.round
             name: qsTr("圆角")
             checked: radius > 0
             acceptsRightClick: true
-            tipText: radius > 0 ? qsTr("圆角 %1 像素：再点一下换下一档，右键改回直角").arg(radius)
-                                : qsTr("圆角：点一下，复制、保存、贴图的图片四角变圆（6、12、20 像素三档），这次截图有效")
+            Accessible.description: hint.text
+            onHoveredChanged: hovered ? corners.restOn(roundButton) : corners.letGo(roundButton)
+            Component.onDestruction: corners.forget(roundButton)
+            WheelHandler {
+                target: null
+                onWheel: (event) => {
+                    corners.show(roundButton)
+                    corners.adjust(event.angleDelta.y)
+                }
+            }
             onClicked: bar.session.stepCornerRadius()
             onRightClicked: bar.session.setCornerRadius(0)
         }
@@ -563,10 +655,14 @@ Item {
         ActionButton {
             objectName: "captureToolbarHang"
             glyph: bar.buttons.glyphs.hang
-            name: qsTr("挂到晾衣绳")
-            tipText: qsTr("挂到晾衣绳：挂在屏幕顶部，之后单击复制或拖进别的程序；不改剪贴板")
+            name: bar.fromLine ? qsTr("更新回晾衣绳") : qsTr("挂到晾衣绳")
+            acceptsRightClick: bar.fromLine
+            tipText: bar.fromLine
+                ? qsTr("更新回晾衣绳：替换绳上原图，保留位置、固定状态和标注；右键另挂一张，不改剪贴板")
+                : qsTr("挂到晾衣绳：挂在屏幕顶部，之后单击复制或拖进别的程序；不改剪贴板")
             tipKeys: bar.annot ? bar.annot.hangKeyText : ""
             onClicked: bar.act(CaptureSession.Hang)
+            onRightClicked: bar.act(CaptureSession.HangNew)
         }
     }
     Component {
@@ -586,6 +682,7 @@ Item {
             keyText: bar.annot ? bar.annot.saveKeyText : ""
             direct: bar.annot ? bar.annot.saveDirect : false
             sourceFileName: bar.sourceFileName
+            detached: bar.keysDetached
             tipsEnabled: !bar.keysOpen && !bar.dragging
             onSaveRequested: bar.act(CaptureSession.Save)
             onSavePreviousRequested: bar.act(CaptureSession.SavePrevious)
@@ -650,6 +747,15 @@ Item {
                 iconSize: bar.iconSize
                 dpr: bar.dpr
                 onClicked: bar.pressed(face, false)
+                onRightClicked: {
+                    // The separate OCR button has always read tables on a right click.
+                    if (slot.modelData === "ocr+ocrcopy") {
+                        menu.dismiss()
+                        bar.act(CaptureSession.OcrTable)
+                    } else {
+                        menu.show(this)
+                    }
+                }
             }
         }
 
@@ -663,7 +769,7 @@ Item {
     }
 
     HoverTip {
-        target: bar.visible && !bar.keysOpen && !bar.dragging && bar.tip ? bar.tip.item : null
+        target: bar.visible && !bar.keysOpen && !bar.dragging && !corners.visible && bar.tip ? bar.tip.item : null
         text: {
             const a = bar.annot
             const t = bar.tip
@@ -807,6 +913,7 @@ Item {
     // One card of the toolbar: its buttons go into the row inside.
     component Card: Item {
         default property alias content: cardRow.data
+        readonly property alias dragging: cardBg.moving
 
         implicitWidth: cardRow.width + 2 * bar.pad
         implicitHeight: bar.buttonHeight + 2 * bar.pad
@@ -819,11 +926,45 @@ Item {
             dpr: bar.dpr
         }
 
-        MouseArea { // presses between the buttons stay here, not on the picture beneath
+        MouseArea { // presses between the buttons stay here; dragging empty margins/gaps moves the toolbar when movable
+            id: cardBg
+            property bool arming: false
+            property bool moving: false
+            property point pressScene: Qt.point(0, 0)
             anchors.fill: parent
             hoverEnabled: true
             acceptedButtons: Qt.LeftButton | Qt.RightButton
-            cursorShape: Qt.ArrowCursor
+            cursorShape: moving ? Qt.ClosedHandCursor : Qt.ArrowCursor
+            onPressed: (mouse) => {
+                if (bar.movable && mouse.button === Qt.LeftButton) {
+                    arming = true
+                    moving = false
+                    pressScene = mapToItem(null, mouse.x, mouse.y)
+                }
+            }
+            onPositionChanged: (mouse) => {
+                if (!arming)
+                    return
+                const now = mapToItem(null, mouse.x, mouse.y)
+                const dx = now.x - pressScene.x
+                const dy = now.y - pressScene.y
+                if (!moving) {
+                    if (Math.hypot(dx, dy) < Qt.styleHints.startDragDistance)
+                        return
+                    moving = true
+                    bar.keysOpen = false
+                    bar.moveStarted()
+                }
+                bar.moveBy(dx, dy)
+            }
+            onReleased: {
+                arming = false
+                moving = false
+            }
+            onCanceled: {
+                arming = false
+                moving = false
+            }
             onWheel: (wheel) => { wheel.accepted = true }
         }
 
@@ -924,6 +1065,7 @@ Item {
         property bool primary: false
         property bool checked: false // on, as a tool in hand is
         property bool acceptsRightClick: false
+        readonly property alias hovered: actionArea.containsMouse
         signal clicked()
         signal rightClicked()
 

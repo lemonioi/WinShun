@@ -465,6 +465,26 @@ private slots:
         QVERIFY(!CaptureOptions::load(file).ocrMergeLines);
     }
 
+    // 识别文字后自动复制 (off by default): saved at once, read back, no redundant signal.
+    void ocrAutoCopy()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.filePath(u"capture.ini"_s);
+        QVERIFY(!CaptureOptions::load(file).ocrAutoCopy);
+        ws::captureplugin::CaptureSettings settings(file);
+        QVERIFY(!settings.captureOcrAutoCopy());
+        QSignalSpy changed(&settings, &ws::captureplugin::CaptureSettings::changed);
+        settings.setProperty("captureOcrAutoCopy", true);
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(settings.captureOcrAutoCopy());
+        QVERIFY(CaptureOptions::load(file).ocrAutoCopy);
+        settings.setCaptureOcrAutoCopy(true);
+        QCOMPARE(changed.count(), 1);
+        writeByHand(file, "OcrAutoCopy", "false");
+        QVERIFY(!CaptureOptions::load(file).ocrAutoCopy);
+    }
+
     // 重启后恢复贴图 (#629, on) and where a recording's keys show (#628, the
     // bottom right): read back, and a place that is none is the default.
     void pinKeepAndRecordingKeysPlace()
@@ -863,9 +883,13 @@ private slots:
         QCOMPARE(CaptureOptions::load(file).pinHistoryCount, 50);
         QCOMPARE(CaptureOptions::load(file).pinHistoryOrder, u"created"_s);
         QCOMPARE(CaptureOptions::load(file).pinSource, u"no_text"_s);
+        settings.setCapturePinSource(u"pins"_s);
+        QCOMPARE(CaptureOptions::load(file).pinSource, u"pins"_s);
+        QCOMPARE(settings.capturePinSource(), u"pins"_s);
+        // 0.99.20 wrote "screenshots"; it migrates to closed pins only.
         settings.setCapturePinSource(u"screenshots"_s);
-        QCOMPARE(CaptureOptions::load(file).pinSource, u"screenshots"_s);
-        QCOMPARE(settings.capturePinSource(), u"screenshots"_s);
+        QCOMPARE(CaptureOptions::load(file).pinSource, u"pins"_s);
+        QCOMPARE(settings.capturePinSource(), u"pins"_s);
 
         // Out-of-range counts clamp; unknown order or source names are rejected / fall back.
         settings.setCapturePinHistoryCount(999);
@@ -875,7 +899,7 @@ private slots:
         settings.setCapturePinHistoryOrder(u"invalid"_s);
         QCOMPARE(settings.capturePinHistoryOrder(), u"created"_s); // unchanged
         settings.setCapturePinSource(u"invalid"_s);
-        QCOMPARE(settings.capturePinSource(), u"screenshots"_s); // unchanged
+        QCOMPARE(settings.capturePinSource(), u"pins"_s); // unchanged
 
         {
             QSettings ini(settled(file), QSettings::IniFormat);
@@ -892,7 +916,7 @@ private slots:
             QSettings ini(settled(file), QSettings::IniFormat);
             ini.setValue(u"Capture/PinSource"_s, u" SCREENSHOTS "_s);
         }
-        QCOMPARE(CaptureOptions::load(file).pinSource, u"screenshots"_s);
+        QCOMPARE(CaptureOptions::load(file).pinSource, u"pins"_s);
     }
 
     // The mouse buttons (#46): the old behaviour by default, kept across a
@@ -1206,6 +1230,15 @@ private slots:
         QVERIFY(!settings.pinGroupHotkeyClash().isEmpty());
         settings.setCapturePinGroupHotkey(u"Ctrl+Alt+Shift+G"_s);
         QVERIFY(settings.pinGroupHotkeyClash().isEmpty());
+
+        // Pin history window hotkey (#868): persists cleanly and detects self-clashes.
+        settings.setCapturePinHistoryHotkey(u"Ctrl+Alt+H"_s);
+        QCOMPARE(CaptureOptions::load(file).pinHistoryHotkey, u"Ctrl+Alt+H"_s);
+        QVERIFY(settings.pinHistoryHotkeyClash().isEmpty());
+        settings.setCapturePinHistoryHotkey(u"Ctrl+Alt+G"_s);
+        QVERIFY(!settings.pinHistoryHotkeyClash().isEmpty());
+        settings.setCapturePinHistoryHotkey(u"Ctrl+Alt+H"_s);
+        QVERIFY(settings.pinHistoryHotkeyClash().isEmpty());
     }
 
     // OCR result card settings & dismissal rules (#531): show switch, auto-hide
@@ -1554,6 +1587,66 @@ private slots:
 
         settings.setCapturePresentHotkey(u"Ctrl+Alt+P"_s);
         QVERIFY(settings.presentHotkeyClash().contains(u"隐藏 / 显示全部贴图"_s));
+    }
+
+    // GitHub #855: default screenshot corner radius persists and clamps out-of-range values.
+    void defaultCornerRadiusPersistsAndClamps()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.filePath(u"capture.ini"_s);
+        QCOMPARE(CaptureOptions::load(file).cornerRadius, 0);
+
+        ws::captureplugin::CaptureSettings settings(file);
+        QCOMPARE(settings.captureCornerRadius(), 0);
+        QSignalSpy changed(&settings, &ws::captureplugin::CaptureSettings::changed);
+        settings.setCaptureCornerRadius(12);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(CaptureOptions::load(file).cornerRadius, 12);
+
+        // Clamps above max and below zero both via setter and hand-edited INI.
+        settings.setCaptureCornerRadius(999);
+        QCOMPARE(settings.captureCornerRadius(), ws::capture::kMaxCornerRadius);
+        settings.setCaptureCornerRadius(-5);
+        QCOMPARE(settings.captureCornerRadius(), 0);
+        QCOMPARE(CaptureOptions::load(file).cornerRadius, 0); // flush async write before raw QSettings edits
+
+        {
+            QSettings raw(file, QSettings::IniFormat);
+            raw.setValue(u"Capture/CornerRadius"_s, 200);
+            raw.sync();
+        }
+        QCOMPARE(CaptureOptions::load(file).cornerRadius, ws::capture::kMaxCornerRadius);
+        {
+            QSettings raw(file, QSettings::IniFormat);
+            raw.setValue(u"Capture/CornerRadius"_s, -10);
+            raw.sync();
+        }
+        QCOMPARE(CaptureOptions::load(file).cornerRadius, 0);
+    }
+
+    // GitHub #853: automatic screenshot saving defaults to off and persists cleanly.
+    void autoSavePersists()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.filePath(u"capture.ini"_s);
+        QCOMPARE(CaptureOptions::load(file).autoSave, false);
+
+        ws::captureplugin::CaptureSettings settings(file);
+        QCOMPARE(settings.captureAutoSave(), false);
+        QSignalSpy changed(&settings, &ws::captureplugin::CaptureSettings::changed);
+        settings.setCaptureAutoSave(true);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(settings.captureAutoSave(), true);
+        QCOMPARE(CaptureOptions::load(file).autoSave, true);
+
+        settings.setCaptureAutoSave(true); // no-op: no extra signal
+        QCOMPARE(changed.count(), 1);
+
+        settings.setCaptureAutoSave(false);
+        QCOMPARE(changed.count(), 2);
+        QCOMPARE(CaptureOptions::load(file).autoSave, false);
     }
 };
 

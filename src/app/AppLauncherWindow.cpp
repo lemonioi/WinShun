@@ -566,6 +566,33 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
     if (front)
         ::GetWindowThreadProcessId(front, &frontPid);
     const bool externalFront = front && frontPid != ::GetCurrentProcessId();
+    m_launchFocus = nullptr;
+    if (externalFront && !launcherShown() && !inBox && !spot && !taskbar::isTaskbar(front)) {
+        GUITHREADINFO info {sizeof info};
+        if (::GetGUIThreadInfo(0, &info) && info.hwndActive == front
+            && !(info.flags & (GUI_INMENUMODE | GUI_INMOVESIZE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE))
+            && (!info.hwndFocus || ::GetAncestor(info.hwndFocus, GA_ROOT) == front)) {
+            m_launchFocus = info.hwndFocus ? info.hwndFocus : front;
+            m_launchPid = frontPid;
+        }
+    }
+    // Optional: when opened by shortcut or double-tap from a file manager
+    // window, remember it so opening a folder or Ctrl+Enter revealing a single
+    // item navigates that window's current tab in place.
+    if (m_settings.openInOriginTab && externalFront && !avoid && !inBox && !spot && asked.isEmpty()) {
+        const HWND frame = folderview::frameOf(front);
+        const HWND cloverTab = filemanager::cloverShownTab(frame);
+        const HWND target = cloverTab ? cloverTab : frame;
+        const folderview::Hit hit = target ? folderview::classifyWindow(target) : folderview::Hit {};
+        DWORD targetPid = 0;
+        if (hit.surface == folderview::Surface::Explorer && !hit.hosted
+            && ::GetWindowThreadProcessId(target, &targetPid) && targetPid) {
+            m_typingOrigin = {target, hit.tab ? hit.tab : target, TypingIn::Explorer, {}, filemanager::Kind::Explorer, targetPid};
+        } else if (const std::optional<filemanager::Kind> manager = frame ? filemanager::kindOf(frame) : std::nullopt;
+            manager && *manager != filemanager::Kind::Custom && ::GetWindowThreadProcessId(frame, &targetPid) && targetPid) {
+            m_typingOrigin = {frame, frame, TypingIn::Explorer, {}, *manager, targetPid};
+        }
+    }
     if (!launcherShown()) { // what a screenshot of the history pastes into (jt, Enter)
         if (front != reinterpret_cast<HWND>(m_window->winId()))
             m_launcherTarget = front;
@@ -612,8 +639,11 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
     // Opened anew (not back from on its way out, not up already): as at its
     // first opening, if so set. Still hidden or cloaked until the rows for
     // it are drawn, so the old words and rows are never seen.
-    if (m_settings.clearOnOpen && !wasClosing && (!m_window->isVisible() || m_prewarming.load()))
+    if (!wasClosing && (!m_window->isVisible() || m_prewarming.load())
+        && Settings::shouldClearSearchOnOpen(m_settings.clearAfterMinutes, m_launcherClosedEpochMs,
+            QDateTime::currentMSecsSinceEpoch())) {
         m_launcher->startOver();
+    }
     // Nor there to be seen until then, however it went last (seenBy, GitHub #111).
     if (!m_window->isVisible() || m_prewarming.load())
         m_launcherRevealedAt.reset();
@@ -1082,6 +1112,7 @@ void App::launcherLostFront()
         m_launcher->systemCommandDone();
     }
     if (m_launcher->pinned()) { // stays up until Esc: over every window, or among them (PinnedStacking)
+        m_launchFocus = nullptr;
         if (m_pinnedStacking.lostFront(PinnedStacking::Clock::now()))
             applyLauncherPin(); // not to what it opened: a click elsewhere
         cancelTypingSelection();
@@ -1211,6 +1242,7 @@ void App::logLauncherLostFront(HWND front)
 void App::hideLauncher()
 {
     ++m_contextFolderAsk;
+    m_launchFocus = nullptr;
     m_runContextWindow = nullptr;
     if (m_launcher)
         m_launcher->resetContextFolder();
@@ -1224,6 +1256,7 @@ void App::hideLauncher()
     if (m_launcher->systemMenuOpen())
         ::EndMenu(); // the shell's menu over it (Shift+right-click) goes with it: double Ctrl, say
     m_launcherHidden.start();
+    m_launcherClosedEpochMs = QDateTime::currentMSecsSinceEpoch();
     m_boxPressGrace.stop();
     m_namesRevealWait.stop();
     m_deferredSharesLook = false;

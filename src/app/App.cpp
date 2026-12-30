@@ -488,6 +488,7 @@ App::~App()
     siteicons::shutdown(); // an icon arriving now would be told to no one
     m_keyRouter.reset(); // no keys taken from here on
     m_launcherRouting.router.reset();
+    m_copilotKey.reset();
     m_numberKeyHook.reset();
     m_drainingNumberKeyHook.reset();
     m_drainingRouters.clear();
@@ -667,7 +668,7 @@ bool App::showOnboarding(const StartOptions& options)
             QCoreApplication::exit(1);
             return;
         }
-        if (!m_settings.onboardingCapturePending) {
+        if (!m_settings.onboardingCapturePending || !m_pluginHost) {
             finishOnboarding(options);
             return;
         }
@@ -877,6 +878,10 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
             [](const QString& event, QJsonObject details) { diagnostics::record(event, std::move(details)); },
             CpuBusyWatch::Options {
                 .context = &diagnostics::framesDrawn,
+                .bulkBytes = [index = m_index.get()]() -> std::uint64_t {
+                    const auto* content = index ? index->contentIndexer() : nullptr;
+                    return content ? content->bulkStats().bytes : 0;
+                },
                 .expectedBusy = [index = m_index.get()] {
                     if (!index)
                         return false;
@@ -965,9 +970,34 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     // Markdown laid out or as source, as last chosen in any preview (GitHub #691).
     FilePreview::setMarkdownSource(ini::Store::of(statePath()).value(u"Preview/MarkdownSource"_s).toBool(),
         [](bool source) { ini::Store::of(statePath()).setValue(u"Preview/MarkdownSource"_s, source); });
+    FilePreview::setPdfThumbnails(ini::Store::of(statePath()).value(u"Preview/PdfThumbnails"_s, true).toBool(),
+        [](bool on) { ini::Store::of(statePath()).setValue(u"Preview/PdfThumbnails"_s, on); });
+    FilePreview::setMarkdownOutline(ini::Store::of(statePath()).value(u"Preview/MarkdownOutline"_s, true).toBool(),
+        [](bool on) { ini::Store::of(statePath()).setValue(u"Preview/MarkdownOutline"_s, on); });
     m_preview = std::make_unique<FilePreview>();
     m_preview->setWindowFactory([this] { return createPreviewWindow(); });
     m_launcher->setPreview(m_preview.get());
+    // A script can read the foreground before the launcher finishes fading
+    // out. Give it back once, without waiting or overriding a user's switch.
+    connect(m_launcher.get(), &Launcher::launchingExternal, this, [this] {
+        const HWND target = m_runContextWindow;
+        if (!m_launchFocus || !target || !m_window || m_launcher->pinned() || m_launcherClosing)
+            return;
+        DWORD pid = 0;
+        if (!::GetWindowThreadProcessId(target, &pid) || pid != m_launchPid
+            || ::GetAncestor(m_launchFocus, GA_ROOT) != target || !::IsWindowVisible(m_launchFocus)
+            || ::IsIconic(target) || !::IsWindowEnabled(target) || isCloaked(target)
+            || win::isShellView(target) || win::isShellFlyout(target)
+            || ::GetForegroundWindow() != reinterpret_cast<HWND>(m_window->winId()))
+            return;
+        cancelTypingSelection();
+        restoreLauncherInputMode();
+        ::AllowSetForegroundWindow(ASFW_ANY); // as in shell::open, before giving up that permission
+        if (!::SetForegroundWindow(target)) {
+            qInfo() << "Launcher: Windows declined to return focus to the original window before launch";
+            diagnostics::record(u"launch-focus-refused"_s, {{u"desktop"_s, target == ::GetShellWindow()}});
+        }
+    });
     // Done with it (a result opened, a command run): hidden, unless pinned to
     // stay for the next one too.
     connect(m_launcher.get(), &Launcher::dismissRequested, this, [this] {
@@ -1005,8 +1035,8 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     connect(&m_typingSelectionTimer, &QTimer::timeout, this, [this] {
         const int pointed = m_launcher->pointedRow();
         const auto* row = m_launcher->results()->at(pointed >= 0 ? pointed : m_launcher->currentRow());
-        if (!row || row->isApp() || row->elsewhere || !m_typingOrigin.tab || m_typingOrigin.in != TypingIn::Explorer
-            || !launcherShown()) {
+        if (!row || row->isApp() || row->elsewhere || !m_typingOrigin.tab || m_typingOrigin.shortcutManager
+            || m_typingOrigin.in != TypingIn::Explorer || !launcherShown()) {
             hideSelectionMark(); // no file of that folder: what Explorer has selected is not the row's
             return;
         }
@@ -1320,6 +1350,24 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     connect(m_clipboard.get(), &Clipboard::pinTextRequested, this, &App::pinText);
     connect(m_clipboard.get(), &Clipboard::editRequested, this,
         [this](qint64 id, const QString& file) { pictureAction(u"edit"_s, id, file, false); });
+    connect(m_clipboard.get(), &Clipboard::syncRequested, this, [this](const QString& text, const QStringList& files) {
+        const QString id = u"winshun.sync"_s;
+        hideClipboard(false);
+        const QString keyword = m_pluginHost && m_pluginHost->catalog().enabled(id)
+            ? m_pluginHost->catalog().keywordsOf(id, u"sync").value(0) : QString();
+        if (keyword.isEmpty()) {
+            showPluginSettings(id);
+            return;
+        }
+        if (m_launcher->panel())
+            setPanel(false);
+        if (text.isEmpty() && files.isEmpty()) {
+            showLauncher(keyword + u' ');
+        } else {
+            showLauncher();
+            m_launcher->runPluginCommand(id, u"sync"_s, u"clipboard"_s, text, files);
+        }
+    });
     connect(m_clipboard.get(), &Clipboard::lanSendSetupRequested, this, [this](bool update) {
         hideClipboard(false);
         if (update) {
@@ -1430,7 +1478,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
                                                 }},
         backupfiles::computerName());
     connect(m_sync.get(), &SettingsSync::stateChanged, this, [this] { m_backup->setSync(m_sync->state()); });
-    m_updater->setChinese(m_language == u"zh");
+    m_updater->setChinese(uiLanguage::isChinese(m_language));
     connect(m_updater.get(), &Updater::changed, this, [this] {
         // Where the tray's badge is for a newer Win顺, the footer's word is
         // too: the one place seen with the icon off or folded away, or the
@@ -1549,9 +1597,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         } else if (id != kDialogJumpHotkeyId) {
             beginTrigger(TriggerSource::Hotkey, pressedAt);
             toggleLauncher(true, pressedAt);
-        } else if (clipboardInCharge())
-            emit m_clipboard->groupSearchRequested(); // Ctrl+G belongs to the visible clipboard, even above a file dialog
-        else if (m_dialogJump && m_settings.dialogJump)
+        } else if (m_dialogJump && m_dialogJump->registered() && !clipboardInCharge())
             m_dialogJump->jump();
     };
     callbacks.shellRestarted = [this] { // Explorer let go of Win+V or Win+S, or took them back
@@ -1684,8 +1730,8 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     m_launcher->setFileChoice(ini::Store::of(statePath()).value(u"Search/FileType"_s).toString());
     // And the scope the user left it in (GitHub #263; after the strip's
     // choice, which says 文件 or 文件夹). Not where every opening starts
-    // over in 全部 (clearOnOpen): there is nothing to come back to.
-    if (!m_settings.clearOnOpen)
+    // over in 全部 (clearAfterMinutes == 0): there is nothing to come back to.
+    if (m_settings.clearAfterMinutes != 0)
         m_launcher->restoreScope();
     {
         const ini::Store& state = ini::Store::of(statePath());
@@ -2025,6 +2071,8 @@ bool App::createClipWindow()
         QMetaObject::invokeMethod(m_clipWindow, "presentNumberHints");
     });
     m_clipDisplay->start();
+    connect(window, &QWindow::activeChanged, this, &App::updateDialogHotkey);
+    connect(window, &QWindow::visibleChanged, this, &App::updateDialogHotkey);
     connect(window, &QWindow::activeChanged, this, [this] {
         // Clicking elsewhere or switching apps hides it, like a menu. Not at
         // once: on the way to another window of ours (the field it goes back
@@ -2144,17 +2192,24 @@ void App::applyWebSearch()
     m_launcher->setWebBrowser(m_settings.webBrowser);
 }
 
+void App::openBrowserUrl(const QString& url)
+{
+    if (url.isEmpty())
+        return;
+    static const bool dryRun = qEnvironmentVariableIsSet("WINSHUN_WEB_DRYRUN");
+    qInfo().noquote() << (dryRun ? u"Web: would open %1"_s : u"Web: open %1"_s).arg(url);
+    if (!dryRun && m_settings.webBrowser.isEmpty())
+        shell::openUrl(url);
+    else if (!dryRun)
+        shell::openUrlWith(m_settings.webBrowser, url);
+}
+
 bool App::openWebSearch(const QString& query)
 {
     const QString url = selectedWordsUrl(activeWebShortcuts(), query);
     if (url.isEmpty())
         return false;
-    static const bool dryRun = qEnvironmentVariableIsSet("WINSHUN_WEB_DRYRUN");
-    qInfo().noquote() << (dryRun ? u"Web: would open %1 (the words read from a picture)"_s : u"Web: open %1 (the words read from a picture)"_s).arg(url);
-    if (!dryRun && m_settings.webBrowser.isEmpty())
-        shell::openUrl(url);
-    else if (!dryRun)
-        shell::openUrlWith(m_settings.webBrowser, url);
+    openBrowserUrl(url);
     return true;
 }
 
@@ -2393,7 +2448,7 @@ void App::applyAppearance()
     uiLanguage::apply(m_translator, u"winshun"_s, language);
     QGuiApplication::setApplicationDisplayName(tr("Win顺"));
     if (m_updater)
-        m_updater->setChinese(language == u"zh");
+        m_updater->setChinese(uiLanguage::isChinese(language));
 
     if (m_pluginHost)
         m_pluginHost->setAppearance(language, isDarkMode() ? u"dark"_s : u"light"_s, pluginLook());
@@ -2756,7 +2811,7 @@ void App::applySettings(bool initial)
             : m_settings.homeApps == u"none"                    ? Launcher::NoHome
                                                                 : Launcher::FrequentHome);
     m_launcher->setHomeAppsHidden(m_settings.homeAppsHidden);
-    m_launcher->setFavoriteTiles(m_settings.favoriteTiles);
+    m_launcher->setFavoriteTiles(m_settings.favoriteTiles(), m_settings.favoriteIconsOnly());
     m_launcher->setFavoriteTileLines(m_settings.favoriteTileLines);
     m_preview->setBuiltInOnly(m_settings.previewWith == u"builtin");
     if (m_dialogPreview)
@@ -2890,6 +2945,10 @@ void App::giveMemoryBack()
 {
     if (m_settingsWindow && m_settingsWindow->isVisible())
         QMetaObject::invokeMethod(m_settingsWindow, "trimUnusedPagesNow");
+    // Ask the screenshot plugin to unlock any VirtualLock'd pages of its own
+    // before trimAll() runs SetProcessWorkingSetSizeEx on child processes.
+    if (m_pluginHost)
+        m_pluginHost->notify(u"winshun.capture"_s, u"trimMemory"_s, {});
     ThumbnailProvider::trimCache(2LL * 1024 * 1024);
     ClipThumbnailProvider::trimCache(2LL * 1024 * 1024);
     FileIconProvider::trimCache(2LL * 1024 * 1024);
@@ -2908,19 +2967,17 @@ void App::giveMemoryBack()
         m_settingsQml->collectGarbage();
         m_settingsQml->trimComponentCache();
     }
-    // Give deleteLater() from unloaded settings pages a turn before trimming working sets.
+    // Give deleteLater() from unloaded settings pages a turn before unlocking
+    // pinned pages and trimming working sets.
     QTimer::singleShot(200ms, this, [this] {
         if (m_settingsQml)
             m_settingsQml->collectGarbage();
-        std::thread([self = QPointer<App>(this)] {
-            const qint64 megabytes = memory::trimAll();
-            QMetaObject::invokeMethod(qApp, [self, megabytes] {
-                if (!self)
-                    return;
-                self->m_idleTrim->noteTrim(megabytes);
-                self->m_health->refreshMemory();
-            }, Qt::QueuedConnection);
-        }).detach();
+        if (m_idleTrim) {
+            m_idleTrim->giveBackNow(&memory::trimAll, [self = QPointer<App>(this)] {
+                if (self && self->m_health)
+                    self->m_health->refreshMemory();
+            });
+        }
     });
 }
 

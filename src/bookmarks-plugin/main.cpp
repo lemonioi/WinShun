@@ -15,7 +15,7 @@ int main()
 {
     const winshun::Query q = winshun::onceQuery();
     const winshun::Json settings = winshun::onceSettings();
-    const bool chinese = winshun::env("WS_LOCALE") == "zh";
+    const bool chinese = winshun::env("WS_LOCALE").rfind("zh", 0) == 0;
     const std::string extraFile = winshun::trim(settings["extraFile"].toString());
     // Each browser's switch, on unless turned off (GitHub #724).
     const auto on = [&](const char* key) { return !settings[key].isBool() || settings[key].toBool(); };
@@ -37,7 +37,10 @@ int main()
             for (const std::string& path : files) {
                 std::vector<bm::Visit> found = bm::isPlaces(path) ? bm::readPlacesHistory(path, bm::browserOf(path, chinese))
                                                                   : bm::readHistory(path, bm::browserOf(path, chinese));
-                visits.insert(visits.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
+                if (visits.empty())
+                    visits = std::move(found);
+                else
+                    visits.insert(visits.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
             }
             rows = bm::searchHistory(std::move(visits), q.text, chinese, bm::historyNow(), !files.empty());
         }
@@ -49,9 +52,12 @@ int main()
     std::vector<std::string> files = bm::bookmarkFiles(winshun::env("LOCALAPPDATA"), extraFile, browsers);
     files.insert(files.end(), firefox.begin(), firefox.end());
     for (const std::string& path : files) {
-        const std::vector<bm::Entry> found = bm::isPlaces(path) ? bm::readPlaces(path, bm::browserOf(path, chinese), chinese)
-                                                                : bm::parseFile(bm::readFile(path), bm::browserOf(path, chinese));
-        entries.insert(entries.end(), found.begin(), found.end());
+        std::vector<bm::Entry> found = bm::isPlaces(path) ? bm::readPlaces(path, bm::browserOf(path, chinese), chinese)
+                                                          : bm::parseFile(bm::readFile(path), bm::browserOf(path, chinese));
+        if (entries.empty())
+            entries = std::move(found);
+        else
+            entries.insert(entries.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
     }
 
     // `cache`: the same words again within a minute are not run again. The

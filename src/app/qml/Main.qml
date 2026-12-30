@@ -70,9 +70,6 @@ Window {
     // actually exist (e.g. a keep-awake status row) so the icon grid gets full room.
     readonly property int reservedRowsBelow: launcher.startList === Launcher.NoStartList
         ? Math.min(minRows, Math.max(0, launcher.results.count - tileRows)) : minRows
-    readonly property int favoriteTileLines: placement.room <= 0 ? launcher.favoriteTileLines
-        : Math.max(1, Math.min(launcher.favoriteTileLines, Math.floor((placement.room - chromeBesideTiles - reservedRowsBelow * rowHeight
-                                                                       - Theme.labelRowHeight - 4) / favoriteTiles.tileHeight)))
     // TypeStrip's animated height sizes this window through the column, so
     // its outer edge, rows and footer follow the same animation. At the
     // taskbar the list gives the strip its room and the window stays full height.
@@ -91,7 +88,7 @@ Window {
     property var copyTexts: [] // per row, "" for any other
     function refreshCopyTexts() { copyTexts = panel ? [] : launcher.results.copyTexts() }
     Connections {
-        target: window.launcher.results
+        target: window.panel ? null : window.launcher.results
         function onModelReset() { Qt.callLater(window.refreshCopyTexts) }
         function onRowsInserted() { Qt.callLater(window.refreshCopyTexts) }
         function onRowsRemoved() { Qt.callLater(window.refreshCopyTexts) }
@@ -267,8 +264,10 @@ Window {
             hintIndex = Math.min(hintIndex, hints.length - 1)
         } else {
             hintIndex = -1
-            if (view.count > 0)
+            if (view.count > 0) {
                 view.currentIndex = Math.min(rowsBeforeHints, view.count - 1)
+                revealCurrent()
+            }
         }
     }
     // Nothing is named as typed, and these rows are guesses: a note over them
@@ -337,8 +336,10 @@ Window {
     }
     function leaveHome() {
         homeIndex = -1
-        if (view.count > 0)
+        if (view.count > 0) {
             view.currentIndex = 0
+            revealCurrent()
+        }
     }
 
     // Nothing found: under the search box, or in the list area at full height.
@@ -349,6 +350,7 @@ Window {
         ? qsTr("%1 不在索引里，没法在里面搜").arg(launcher.whereMissing)
         : contentMode && launcher.contentWhere.length > 0 && launcher.contentWords.length === 0
         ? qsTr("在 %1 里搜：接着输入要找的文字").arg(launcher.contentWhere)
+        : contentMode && !launcher.contentFilesLabel ? qsTr("还没选择要搜索的文件类型")
         : contentMode && launcher.contentWhere.length > 0
         ? qsTr("%1 里没有 %2包含“%3”").arg(launcher.contentWhere).arg(launcher.contentFilesLabel)
                                       .arg(launcher.contentWords.replace(/\s+/g, " "))
@@ -359,6 +361,7 @@ Window {
     readonly property string emptyHint: launcher.runPrompt && launcher.runFolder.length > 0
         ? qsTr("例如 mkdir folder01、code .、git status；运行过的命令会列在这里")
         : launcher.runPrompt ? qsTr("例如 ipconfig /all、regedit、shell:startup；运行过的命令会列在这里")
+        : contentMode && !launcher.contentFilesLabel ? qsTr("请到“设置 › 搜索范围 › 文件内容”选择类型")
         : contentMode && launcher.contentWhere.length > 0
         ? qsTr("按 Ctrl+Tab 换个文件夹，Tab 切换范围")
         : contentMode && launcher.folderChips.length > 1 ? qsTr("按 Ctrl+Tab 只搜某个文件夹，Tab 切换范围")
@@ -366,7 +369,7 @@ Window {
         : typeStrip.shown ? qsTr("按 Ctrl+Tab 换个类型，Tab 切换范围")
         // Where Shift+Tab sends the words: the names, or the scope the command was typed in (as the footer says).
         : launcher.pluginKeyword.length > 0 ? qsTr("按 Shift+Tab %1，Esc 清空关键字后面的文字").arg(launcher.keyHints.tab || qsTranslate("ws::Launcher", "改搜文件名"))
-        : launcher.searchesContent ? qsTr("文件名、%1的内容里都没有").arg(launcher.contentFilesLabel)
+        : launcher.searchesContent && launcher.contentFilesLabel ? qsTr("文件名、%1的内容里都没有").arg(launcher.contentFilesLabel)
         : launcher.contentEnabled ? qsTr("按 Tab 切换范围，或搜索文件内容")
         : qsTr("按 Tab 切换范围")
     component EmptyState: Column {
@@ -692,25 +695,36 @@ Window {
 
     onClipboardBelowChanged: closeContextMenu()
 
+    function revealCurrent() {
+        if (isTileRow(view.currentIndex))
+            favoriteTiles.reveal(view.currentIndex)
+        else if (view.currentIndex >= 0)
+            view.reveal(view.currentIndex)
+    }
     function moveSelection(delta, wrap) {
         selectionMoved()
         if (hintIndex >= 0) { // on the hints after the last row: ↓ ↑ along them, ↑ from the first back to the last row
-            if (delta > 0)
+            if (delta > 0) {
                 hintIndex = Math.min(hints.length - 1, hintIndex + 1)
-            else if (hintIndex > 0)
+            } else if (hintIndex > 0) {
                 hintIndex -= 1
-            else if (view.count > 0)
+            } else if (view.count > 0) {
                 view.currentIndex = view.count - 1 // onCurrentIndexChanged leaves the hints
+                revealCurrent()
+            }
         } else if (view.count > 0) {
             const next = view.currentIndex + delta
-            if (delta === 1 && next >= view.count && showHints)
+            if (delta === 1 && next >= view.count && showHints) {
                 enterHints() // ↓ past the last row
-            else if (wrap && next < 0)
-                view.currentIndex = view.count - 1
-            else if (wrap && next >= view.count)
-                view.currentIndex = 0
-            else
-                view.currentIndex = Math.max(0, Math.min(view.count - 1, next))
+            } else {
+                if (wrap && next < 0)
+                    view.currentIndex = view.count - 1
+                else if (wrap && next >= view.count)
+                    view.currentIndex = 0
+                else
+                    view.currentIndex = Math.max(0, Math.min(view.count - 1, next))
+                revealCurrent()
+            }
         } else if (hints.length > 0) { // nothing found: along the hints under 没有找到, the first already shown as current
             hintIndex = Math.max(0, Math.min(hints.length - 1, Math.max(hintIndex, 0) + delta))
         }
@@ -735,6 +749,7 @@ Window {
     function toggleRow(index) {
         window.launcher.toggleSelected(index)
         view.currentIndex = index
+        revealCurrent()
         selectionAnchor = index
     }
     function selectTo(index, add) {
@@ -744,6 +759,7 @@ Window {
             selectionAnchor = Math.max(0, view.currentIndex)
         window.launcher.selectRange(selectionAnchor, index, add)
         view.currentIndex = index
+        revealCurrent()
     }
     // The keys moved it: Space previews from here (spaceTogglesPreview), and a
     // hover still waiting does not take the preview off the current row.
@@ -1318,6 +1334,7 @@ Window {
                 pointerKeys.keysMoved()
                 selectionMoved()
                 view.currentIndex = next
+                revealCurrent()
                 selectionAnchor = -1
                 chooseCurrentRow()
                 event.accepted = true
@@ -1379,6 +1396,7 @@ Window {
                 selectTo(event.key === Qt.Key_Home ? 0 : view.count - 1, false)
             } else {
                 view.currentIndex = event.key === Qt.Key_Home ? 0 : view.count - 1
+                revealCurrent()
                 selectionAnchor = -1
             }
             chooseCurrentRow()
@@ -1487,6 +1505,8 @@ Window {
             if (!window.launcher.screenshotMode || ctrl || shift || searchBar.hasSelection
                     || searchBar.field.cursorPosition < searchBar.field.length || view.currentIndex < 0)
                 return
+            if (event.isAutoRepeat)
+                break
             act(Launcher.RemoveScreenshot)
             break
         case Qt.Key_Z:
@@ -1505,6 +1525,8 @@ Window {
             // clipboard's list has it.
             if (!ctrl || shift || !rowsTakeSelectAll())
                 return
+            if (event.isAutoRepeat)
+                break
             pointerKeys.keysMoved()
             window.launcher.selectAllRows()
             break
@@ -1678,13 +1700,17 @@ Window {
         }
         function onStatusChanged() { Qt.callLater(window.settleRows) }
         function onBetterFirstRow() {
-            if (window.homeIndex < 0 && view.count > 0)
+            if (window.homeIndex < 0 && view.count > 0) {
                 view.currentIndex = window.launcher.results.defaultRow()
+                window.revealCurrent()
+            }
         }
         function onCurrentRowMoved(index) { // a plugin's list changed under the keyboard: it stays on its row
             window.closeContextMenu(true) // a result menu belonged to the row where it stood
-            if (index >= 0 && index < view.count && window.homeIndex < 0 && window.hintIndex < 0)
+            if (index >= 0 && index < view.count && window.homeIndex < 0 && window.hintIndex < 0) {
                 view.currentIndex = index
+                window.revealCurrent()
+            }
         }
         function onContextMenuKeyPressed(system) { // Menu key, Shift+F10; Shift+Menu when an IME kept the key itself
             window.openKeyboardContextMenu(system)
@@ -1698,6 +1724,7 @@ Window {
                 window.panelPage.searchBar.syncQuery()
         }
         function onPanelChanged() { // the other bar has the keyboard now, the words as they were
+            Qt.callLater(window.refreshCopyTexts)
             if (window.launcher.panel) {
                 window.makePanel()
                 if (window.visible && window.panelPage)
@@ -1853,11 +1880,13 @@ Window {
             if (!launcher.results.isSelected(index))
                 launcher.clearSelection()
             view.currentIndex = index
+            revealCurrent()
             selectionAnchor = index
             if (launcher.doubleClickToOpen && launcher.clickPreviews)
                 launcher.previewRow(index) // after the row: an open preview has come to it already
         } else {
             view.currentIndex = index
+            revealCurrent()
             launcher.clickRow(index) // a selected row opens the selection
         }
         if (panel && launcher.gallery)
@@ -1881,6 +1910,7 @@ Window {
         // (followPreview), and the click then closed it as for the file shown.
         window.launcher.togglePreview(index)
         view.currentIndex = index
+        revealCurrent()
         window.launcher.chooseRow(index)
         pointerKeys.keysMoved() // the pointer is on this row, as on the keyboard's
     }
@@ -2013,7 +2043,9 @@ Window {
             launcher: window.launcher
             nameTip: nameTip
             dpr: window.dpr
-            maxLines: window.favoriteTileLines
+            availableHeight: window.placement.room <= 0 ? -1
+                : Math.max(0, window.placement.room - window.chromeBesideTiles - window.reservedRowsBelow * window.rowHeight)
+            standalone: boxBar.favoritesAvailable && !window.fullHeight && window.launcher.results.count === window.tileRows
             viewY: layout.y + y
             currentRow: window.isTileRow(view.currentIndex) ? view.currentIndex : -1
             selectedCount: window.selectedCount
@@ -2413,7 +2445,9 @@ Window {
                 clip: true
                 opacity: window.dimRows ? 0.45 : 1
                 Behavior on opacity { enabled: SystemTheme.animations && window.visible; NumberAnimation { duration: 150 } }
-                model: window.launcher.rowsAreApps ? null : window.launcher.results // 应用's are for appsGrid
+                // A hidden ListView still builds rows and follows every dataChanged.
+                // The panel has its own list, and 应用 has appsGrid.
+                model: window.panel || window.launcher.rowsAreApps ? null : window.launcher.results
                 boundsBehavior: Flickable.StopAtBounds
                 // The current row's highlight, one for the whole list: it jumps,
                 // or slides as the style says (Theme.rowSlide).
@@ -2480,12 +2514,16 @@ Window {
                     onOnlyRequested: window.launcher.switchTypingFolder()
                 }
                 onContentYChanged: nameTip.dismiss() // scrolled: another row under the pointer
-                onCurrentIndexChanged: {
-                    positionViewAtIndex(currentIndex, ListView.Contain)
+                function reveal(index: int) {
+                    if (index < 0 || index >= count)
+                        return
+                    positionViewAtIndex(index, ListView.Contain)
                     // Rows can arrive while the opening list is still empty
                     // and zero-height; Contain then scrolls off the top margin.
-                    if (currentIndex === 0)
+                    if (index === 0)
                         contentY = originY - topMargin
+                }
+                onCurrentIndexChanged: {
                     if (currentIndex >= 0)
                         window.hintIndex = -1 // back on a row, however it got there
                 }
@@ -2791,7 +2829,7 @@ Window {
             compact: window.folderMode
             objectName: "launcherFooter" // the previews read sortMenuOpen
             width: parent.width
-            visible: !window.pureEmpty && !window.clipboardBelow
+            visible: !window.pureEmpty && !window.clipboardBelow && implicitHeight > 0
             launcher: window.launcher
             frame: window.frame
             dpr: window.dpr

@@ -3,6 +3,7 @@
 #include "SpacePreview.h"
 
 #include <QElapsedTimer>
+#include <QHash>
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
@@ -150,8 +151,11 @@ private:
     bool m_folders = true; // setSkipped
     QStringList m_skipTypes;
     unsigned m_held = 0; // HeldKeys, as last told
-    QStringList m_journaled; // journal(): the steps told this run
+    QHash<QString, QElapsedTimer> m_journaled;
+    QJsonObject m_lastIgnored;
+    QElapsedTimer m_ignoredAt;
     QElapsedTimer m_openedAt; // since open() ran (for early closed-by-watch diagnostics)
+    QJsonObject m_lastClosed; // display state before hiding, without the file or its location
     QElapsedTimer m_closedAt; // since close() ran (for stale-showing recovery guard)
     // Used and let go on the worker's thread. The worker last: its thread is
     // joined before anything it reports to goes.

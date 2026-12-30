@@ -95,6 +95,7 @@ class Launcher : public QObject {
     // (Main.qml), which leaves them out; favoriteTiles holds their copies.
     Q_PROPERTY(ws::ResultModel* favoriteTiles READ favoriteTiles CONSTANT FINAL)
     Q_PROPERTY(bool favoriteTilesOn READ favoriteTilesOn NOTIFY resultOptionsChanged FINAL)
+    Q_PROPERTY(bool favoriteIconsOnly READ favoriteIconsOnly NOTIFY resultOptionsChanged FINAL)
     Q_PROPERTY(bool favoritesOnStart READ favoritesOnStart NOTIFY resultOptionsChanged FINAL)
     Q_PROPERTY(int tileRows READ tileRows NOTIFY tileRowsChanged FINAL)
     // How many lines of those tiles show at once (Settings::favoriteTileLines).
@@ -152,6 +153,7 @@ class Launcher : public QObject {
     // (awaitTyping): nothing is listed, and nothing is "not found" either.
     Q_PROPERTY(bool typingAwaited READ typingAwaited NOTIFY typingAwaitedChanged FINAL)
     Q_PROPERTY(bool stale READ stale NOTIFY statusChanged FINAL)
+    Q_PROPERTY(QString pluginPlaceholder READ pluginPlaceholder NOTIFY pluginPlaceholderChanged FINAL)
     Q_PROPERTY(QString placeholder READ placeholder NOTIFY scopeChanged FINAL)
     Q_PROPERTY(QString contentFilesLabel READ contentFilesLabel NOTIFY scopeChanged FINAL)
     // File content search is on (Settings::contentSearch): the 内容 tab is there.
@@ -346,11 +348,12 @@ class Launcher : public QObject {
     Q_PROPERTY(QString sizeMin READ sizeMin NOTIFY filtersChanged FINAL)
     Q_PROPERTY(QString sizeMax READ sizeMax NOTIFY filtersChanged FINAL)
     Q_PROPERTY(QString folderFilter READ folderFilter NOTIFY filtersChanged FINAL)
-    // 名称 (GitHub #457): what the name begins with, ends with and must not
+    // 名称 (GitHub #457): what the name begins with, ends with, must or must not
     // have, each typed in a box of its own for those who do not know the
     // syntax (nameCondition, Query.h: a condition as a quick filter's).
     Q_PROPERTY(QString nameStarts READ nameStarts NOTIFY filtersChanged FINAL)
     Q_PROPERTY(QString nameEnds READ nameEnds NOTIFY filtersChanged FINAL)
+    Q_PROPERTY(QString nameContains READ nameContains NOTIFY filtersChanged FINAL)
     Q_PROPERTY(QString nameLacks READ nameLacks NOTIFY filtersChanged FINAL)
     Q_PROPERTY(bool nameFilterSet READ nameFilterSet NOTIFY filtersChanged FINAL)
     Q_PROPERTY(bool filtersActive READ filtersActive NOTIFY filtersChanged FINAL)
@@ -373,6 +376,8 @@ class Launcher : public QObject {
     // pictures: they have no column headers (GitHub #483). -1: an order only
     // a header gives (names from z to a, by when made).
     Q_PROPERTY(int panelSortChoice READ panelSortChoice NOTIFY panelSortChanged FINAL)
+    // True when the panel has a saved or non-default column sort (enables 恢复默认排序).
+    Q_PROPERTY(bool panelSortCustom READ panelSortCustom NOTIFY panelSortChanged FINAL)
     // How many files and folders the last name search found in all (the
     // panel's footer says so); 0 while not known.
     Q_PROPERTY(int totalMatches READ totalMatches NOTIFY statusChanged FINAL)
@@ -577,8 +582,9 @@ public:
     ResultModel* results() { return &m_results; }
     ResultModel* favoriteTiles() { return &m_tiles; }
     bool favoriteTilesOn() const { return m_favoriteTilesOn; }
+    bool favoriteIconsOnly() const { return m_favoriteIconsOnly; }
     bool favoritesOnStart() const { return m_favoritesOnStart; }
-    void setFavoriteTiles(bool on);
+    void setFavoriteTiles(bool on, bool iconsOnly = false);
     int favoriteTileLines() const { return m_favoriteTileLines; }
     void setFavoriteTileLines(int lines);
     int tileRows() const { return m_tileRows; }
@@ -690,6 +696,7 @@ public:
     // waits for it, see App::showLauncher). Never for a plugin's answer.
     bool waitingForNames() const { return m_pending && !m_contentRunning; }
     QString placeholder() const;
+    QString pluginPlaceholder() const { return m_pluginPlaceholder; }
     QString contentFilesLabel() const; // ".txt / .md / .log 等文件"
     // Whether the current query also looks inside files: always in 内容,
     // and in 全部 unless the query is name syntax or starts with a web
@@ -1223,9 +1230,10 @@ public:
     Q_INVOKABLE void setFolderFilter(const QString& path);
     QString nameStarts() const { return m_nameStarts; }
     QString nameEnds() const { return m_nameEnds; }
+    QString nameContains() const { return m_nameContains; }
     QString nameLacks() const { return m_nameLacks; }
     bool nameFilterSet() const { return !m_nameCondition.isEmpty(); }
-    Q_INVOKABLE void setNameFilter(const QString& starts, const QString& ends, const QString& lacks);
+    Q_INVOKABLE void setNameFilter(const QString& starts, const QString& ends, const QString& lacks, const QString& contains = {});
     void clearNameFilter(); // the boxes emptied; the caller tells (filtersChanged) and searches
     Q_INVOKABLE void pickFolderFilter(); // the folder dialog
     Q_INVOKABLE void clearFilters();
@@ -1239,22 +1247,29 @@ public:
     int panelSortKey() const { return static_cast<int>(m_panelSort.key); }
     bool panelSortDescending() const { return m_panelSort.descending; }
     // A column's header clicked: by it (name and path up, size and time
-    // down); clicked again, the other way round. 0: as ranked.
+    // down); clicked again, the other way round; clicked a third time, back to
+    // default ranking (0). Persisted in Panel/Sort.
     Q_INVOKABLE void sortBy(int key);
     int panelSortChoice() const;
+    bool panelSortCustom() const;
     // One of the footer's sorts for the panel (most opened: as ranked).
     Q_INVOKABLE void choosePanelSort(int sort);
+    // Forget the panel's remembered column sort and return to Settings' Results/Sort.
+    Q_INVOKABLE void resetPanelSort();
+    void loadPanelSort(const QString& settingsFile);
     int totalMatches() const { return static_cast<int>(std::min<qint64>(m_totalMatches + m_extraNames, 1'000'000'000)); }
 
 signals:
     void queryChanged();
     void scopeChanged();
     void statusChanged();
+    void pluginPlaceholderChanged();
     void shown();
     void broughtForward(); // handleBroughtForward: the keyboard in the field, nothing else touched
     void resultsReplaced(); // results for a new query: select the first row
     void namesShown(); // a name search finished and its rows are in the model
     void typingAwaitedChanged();
+    void launchingExternal(); // before dispatching a single file, app or command to the shell
     void dismissRequested();
     void escaped(); // Esc closed it (dismiss), before dismissRequested: nothing opened
     // Not started: it would have needed administrator rights to start at all
@@ -1485,8 +1500,9 @@ private:
     EntryFilter panelFilter() const;
     QStringList quickConditions() const; // the queries of the quick filters on: by their chips (the panel), or named in the box
     QJsonObject pluginFilters() const;
-    void sortShownPanel(const QString& currentPath = {});
-    void setPanelSort(SortOrder order);
+    bool sortShownPanel(const QString& currentPath = {}, bool keepRow = true);
+    void setPanelSort(SortOrder order, bool persist = true);
+    void savePanelSort() const;
     QString panelKey() const;
     bool showsStartList() const; // nothing typed, and a list for it
     bool byOpenCount() const; // 打开最多 in force: typed, not the panel nor a command
@@ -1715,6 +1731,7 @@ private:
     ResultModel m_results;
     ResultModel m_tiles; // the favorites as tiles (setFavoriteTiles); empty otherwise
     bool m_favoriteTilesOn = false;
+    bool m_favoriteIconsOnly = false;
     int m_favoriteTileLines = 3;
     int m_tileRows = 0;
     QString m_favoriteGroup;
@@ -1843,6 +1860,7 @@ private:
     bool m_typingOnlyDefault = false;
     bool m_typingLevelDefault = false;
     QString m_shownTyping; // typingKey() of the rows on screen, as m_shownText
+    QString m_shownFavoriteFolderKeyword; // favoriteFolderKeywordKey() of the rows on screen, so "dev" <-> "dev " re-searches
     // The box is for the folder typed in: it still starts with it, and the
     // list is the names' (not 内容, which takes the folder as a path typed;
     // not the panel, which has a folder filter of its own).
@@ -1874,6 +1892,14 @@ private:
         QString words;
     };
     std::optional<CommandFiles> commandFiles() const;
+    // A favorite folder's keyword followed by space ("dev " or "dev login"):
+    // searches directly inside that folder without needing Tab first (#867).
+    struct FavoriteFolderKeyword {
+        Favorite favorite;
+        QString words;
+    };
+    std::optional<FavoriteFolderKeyword> favoriteFolderKeyword() const;
+    QString favoriteFolderKeywordKey() const;
     static bool fileRow(const SearchResult& r); // a file's or folder's own row, one a command can be handed
     // The words after the folder typed in when there are some and the box is
     // for it (typedInFolder): "" otherwise.
@@ -1968,11 +1994,14 @@ private:
     QString m_folderFilter;
     QString m_nameStarts; // 名称, as typed in its boxes …
     QString m_nameEnds;
+    QString m_nameContains;
     QString m_nameLacks;
     QString m_nameCondition; // … and as the query carries them (nameCondition)
     QuickFilters m_quickFilters;
     QStringList m_quickFiltersOn; // their names
     SortOrder m_panelSort;
+    QString m_panelSortFile;
+    std::optional<SortOrder> m_savedPanelSort;
     // A quick filter's own order (followFilterSort): in force, or set aside by
     // a choice; which filter and order it is; the panel's before it.
     void followFilterSort();
@@ -2086,8 +2115,11 @@ private:
     std::atomic<bool> m_trayScanning {false};
     std::jthread m_trayWorker;
     std::vector<tray::TrayApp> trayAppsNow(const std::shared_ptr<const AppList>& apps) const;
+    QSet<QString> trayHiddenWindowPaths(const std::shared_ptr<const AppList>& apps) const;
     bool showTrayWindow(const SearchResult& app) const; // the window it hid, as its tray icon would show it
     void scanTrayAsync(const std::shared_ptr<const AppList>& apps, const SearchResults& windows);
+    void refreshTrayApps();
+    void applyTrayMarks();
     void runningTicked();
     bool m_appsLeft = false; // 程序 was left because its tab went for a while (the panel, a dialog's bar)
     void showApps(); // search() in 程序
@@ -2264,6 +2296,13 @@ private:
     // Plugins. The query ids are the launcher's own (keyword mode has no
     // engine request); the merge places their rows (plugin::Merge).
     QPointer<plugin::Host> m_plugins;
+    void updatePlaceholderProvider();
+    void requestPlaceholder(bool opened);
+    void setPluginPlaceholder(QString text);
+    QString m_placeholderProvider;
+    QString m_pluginPlaceholder;
+    QTimer m_placeholderTimer;
+    quint64 m_placeholderRequest = 0;
     std::unique_ptr<ModelSink> m_sink;
     std::unique_ptr<plugin::Merge> m_merge;
     std::uint64_t m_pluginQueryId = 0;

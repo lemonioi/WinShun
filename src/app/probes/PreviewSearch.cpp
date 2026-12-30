@@ -25,6 +25,9 @@
 #include "platform/WindowSearch.h"
 #include "CommandLine.h"
 #include "FilePreview.h"
+#include "ContentPane.h"
+#include "ThumbnailProvider.h"
+#include "QuickLook.h"
 #include "PluginSettings.h"
 #include "ResultModel.h"
 #include "Settings.h"
@@ -67,11 +70,13 @@
 #include <QScreen>
 #include <QScopeGuard>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QStyleHints>
 #include <QTemporaryDir>
 #include <QtMath>
 
 #include <windows.h>
+#include <dwmapi.h>
 #include <dbt.h>
 #include <winioctl.h>
 #include <ncrypt.h>
@@ -1285,7 +1290,8 @@ void checkDialogSearchKeys(IndexService& index, QQmlEngine* engine, const QDir& 
             check(!menuOpen(), u"a hidden dialog list opens no result menu"_s);
         }
         // Favorite keyword tag matches the launcher's "收藏 · <keyword>", and
-        // typing the keyword in DialogBar brings that favorite to the top.
+        // typing the keyword in DialogBar brings that favorite to the top;
+        // a folder keyword followed by space searches strictly inside that folder (#867).
         if (const SearchResult* firstItem = bar.results()->at(0)) {
             Favorite fav;
             fav.kind = firstItem->isDir ? Favorite::Kind::Folder : Favorite::Kind::File;
@@ -1298,6 +1304,30 @@ void checkDialogSearchKeys(IndexService& index, QQmlEngine* engine, const QDir& 
             while ((bar.tags().isEmpty() || !bar.tags().first().contains(u"zp"_s)) && timeout.elapsed() < 2000) pump(10);
             check(!bar.tags().isEmpty() && bar.tags().first() == DialogBar::tr("收藏 · %1").arg(u"zp"_s),
                 u"dialog favorite rows display their keyword tag"_s);
+        }
+        {
+            const QString devDir = QDir::toNativeSeparators(temporary.filePath(u"dev-dir"_s));
+            const QString otherDir = QDir::toNativeSeparators(temporary.filePath(u"other-dir"_s));
+            QDir().mkpath(devDir);
+            QDir().mkpath(otherDir);
+            QFile f1(QDir(devDir).filePath(u"alpha-inside.txt"_s));
+            QFile f2(QDir(otherDir).filePath(u"alpha-outside.txt"_s));
+            if (f1.open(QIODevice::WriteOnly)) f1.write("in");
+            if (f2.open(QIODevice::WriteOnly)) f2.write("out");
+            Favorite folderFav = favoriteForPath(devDir, true);
+            folderFav.keyword = u"dv"_s;
+            favorites.add(folderFav);
+            bar.setQuery(u"dv alpha"_s);
+            timeout.restart();
+            while ((bar.results()->count() == 0 || !bar.results()->at(0)->name.contains(u"alpha-inside"_s))
+                && timeout.elapsed() < 2000) pump(10);
+            bool onlyInside = bar.results()->count() > 0;
+            for (int i = 0; i < bar.results()->count(); ++i) {
+                const SearchResult* r = bar.results()->at(i);
+                onlyInside = onlyInside && r && !r->name.contains(u"alpha-outside"_s);
+            }
+            check(onlyInside && bar.results()->at(0)->name == u"alpha-inside.txt",
+                u"#867: dialog folder keyword + space searches strictly inside the favorite folder"_s);
         }
     }
     {
@@ -1841,6 +1871,328 @@ void checkDialogSearchKeys(IndexService& index, QQmlEngine* engine, const QDir& 
         throw std::runtime_error("Production dialog search navigation regression failed; see dialog-navigation.json");
 }
 
+// GitHub #844: reopening a hidden PreviewWindow for another file (e.g. desktop
+// space preview -> Arke previewFile) must stay cloaked until a fresh frame is
+// rendered so DWM never flashes the previous file's swapchain frame at the new
+// window's geometry.
+bool checkPreviewReveal(QQmlEngine* engine, const QDir& output)
+{
+    bool passed = true;
+    QJsonArray checks;
+    const auto check = [&](bool ok, const QString& name) {
+        checks.append(QJsonObject {{u"name"_s, name}, {u"passed"_s, ok}});
+        if (!ok) {
+            passed = false;
+            qWarning().noquote() << u"preview reveal regression: "_s + name;
+        }
+    };
+    const auto isCloaked = [](QWindow* w) {
+        DWORD value = 0;
+        if (!w || !w->handle())
+            return false;
+        return SUCCEEDED(::DwmGetWindowAttribute(
+                   reinterpret_cast<HWND>(w->winId()), DWMWA_CLOAKED, &value, sizeof value))
+            && value != 0;
+    };
+    QTemporaryDir temp;
+    const QString folder = QDir::toNativeSeparators(temp.filePath(u"文档目录"_s));
+    QDir().mkpath(folder);
+    const QString fileA = folder + u"\\合同定稿.txt"_s;
+    const QString fileB = folder + u"\\付款凭证.txt"_s;
+    if (QFile f(fileA); f.open(QIODevice::WriteOnly))
+        f.write("2026 年度合同正文内容\n第一条：交付清单核对\n");
+    if (QFile f(fileB); f.open(QIODevice::WriteOnly))
+        f.write("付款凭证编号 2026-12-23\n金额核对无误\n审批人：张明\n");
+
+    // Folder preview samples only the first few direct, visible pictures.
+    for (int i = 0; i < 8; ++i) {
+        QImage sample(i % 2 ? 96 : 144, i % 2 ? 144 : 96, QImage::Format_RGB32);
+        sample.fill(QColor::fromHsv(15 + i * 36, 140, 192));
+        check(sample.save(folder + u"\\色样 %1.png"_s.arg(i + 1)), u"write sample picture"_s);
+    }
+    QuickLook quickLook(temp.filePath(u"quicklook-state.ini"_s));
+    FilePreview* look = quickLook.preview();
+    look->setBuiltInOnly(true);
+    look->addImageProviders(engine);
+    WindowFrame lookFrame(false);
+    std::unique_ptr<QObject> lookObj;
+    look->setWindowFactory([&]() -> QQuickWindow* {
+        QQmlComponent comp(engine, u"WinShun"_s, u"PreviewWindow"_s);
+        lookObj.reset(comp.createWithInitialProperties({
+            {u"preview"_s, QVariant::fromValue(look)},
+            {u"frame"_s, QVariant::fromValue(&lookFrame)},
+            {u"quickLook"_s, QVariant::fromValue(&quickLook)}}));
+        auto* win = qobject_cast<QQuickWindow*>(lookObj.get());
+        if (win) {
+            win->create();
+            lookFrame.setWindow(win);
+            lookFrame.setNoActivate(true);
+            lookFrame.setResizable(true);
+        }
+        return win;
+    });
+
+    QElapsedTimer timeout;
+    const qint64 cachedBefore = ThumbnailProvider::cachedBytes();
+    qint64 addedBytes = 0;
+    // 1. Preview file A (folder), wait until drawn & revealed, then close.
+    look->show({.path = folder, .name = u"文档目录"_s, .isDir = true});
+    timeout.restart();
+    while ((look->reading() || !look->window() || !look->window()->isVisible() || isCloaked(look->window()))
+        && timeout.elapsed() < 2000)
+        pump(10);
+    QQuickWindow* lookWin = look->window();
+    check(lookWin && lookWin->isVisible() && !isCloaked(lookWin), u"#844: initial preview opens and uncloaks"_s);
+    qint64 arkeRevealMs = -1;
+    qint64 sameFileRevealMs = -1;
+    if (lookWin) {
+        settle(lookWin);
+        const auto shownSamples = [](QQuickItem* root) {
+            const auto* row = shownNamed(root, u"folderPictures"_s);
+            if (!row)
+                return 0;
+            int visible = 0;
+            for (auto* child : row->childItems()) {
+                if (child->isVisible() && child->width() > 0)
+                    ++visible;
+            }
+            return visible;
+        };
+        timeout.restart();
+        while (shownSamples(lookWin->contentItem()) < 6 && timeout.elapsed() < 4000)
+            pump(20);
+        addedBytes = ThumbnailProvider::cachedBytes() - cachedBefore;
+        check(shownSamples(lookWin->contentItem()) == 6 && look->folderThumbnails().size() == 6,
+            u"folder shows six loaded thumbnails for eight pictures"_s);
+        check(saveGrab(lookWin, output.filePath(u"folder-pictures.png"_s)), u"save folder preview"_s);
+        lookWin->resize(360, 280);
+        pump(150);
+        check(shownSamples(lookWin->contentItem()) == 6 && shownNamed(lookWin->contentItem(), u"previewArchiveRows"_s),
+            u"narrow preview keeps the pictures and folder tree"_s);
+        check(saveGrab(lookWin, output.filePath(u"folder-narrow.png"_s)), u"save narrow folder preview"_s);
+        quickLook.close();
+        pump(20);
+        check(!lookWin->isVisible() && !isCloaked(lookWin), u"#844: closed preview is hidden and not left cloaked"_s);
+        const auto closed = quickLook.diagnosticStatus().value(u"last_closed"_s).toObject();
+        check(closed.value(u"visible"_s).toBool() && closed.value(u"on_monitor"_s).toBool()
+                && !closed.value(u"cloaked"_s).toBool(true),
+            u"diagnostics retain the preview's display state from before it was hidden"_s);
+
+        // #875: opening settings changes the foreground, and the second
+        // report falls inside the journal's throttle for the same reason.
+        for (int mask : {1, 8})
+            quickLook.recordIgnored(u"modifiers"_s, {{u"surface"_s, u"opus"_s}, {u"modifiers"_s, mask}});
+        const auto ignored = quickLook.diagnosticStatus().value(u"last_ignored"_s).toObject();
+        check(ignored.value(u"surface"_s).toString() == u"opus" && ignored.value(u"why"_s).toString() == u"modifiers"
+                && ignored.value(u"modifiers"_s).toInt() == 8 && ignored.value(u"ms_ago"_s).toInteger(-1) >= 0,
+            u"diagnostics keep the latest ignored preview even when the journal throttles it"_s);
+
+        // The search panel embeds the same body, without PreviewWindow.
+        {
+            ContentPane pane(nullptr);
+            pane.filePreview()->addImageProviders(engine);
+            QQuickWindow host;
+            host.resize(320, 360);
+            QQmlComponent component(engine, u"WinShun"_s, u"ContentPreviewView"_s);
+            std::unique_ptr<QObject> view(component.createWithInitialProperties({{u"pane"_s, QVariant::fromValue(&pane)}}));
+            auto* item = qobject_cast<QQuickItem*>(view.get());
+            check(item != nullptr, u"create search panel preview"_s);
+            if (item) {
+                item->setParentItem(host.contentItem());
+                item->setSize(host.size());
+                showOffScreen(&host);
+                pane.setResultPreview(true, FilePreview::Item {.path = folder, .name = u"文档目录"_s, .isDir = true});
+                timeout.restart();
+                while (shownSamples(item) < 6 && timeout.elapsed() < 4000)
+                    pump(20);
+                check(shownSamples(item) == 6, u"folder thumbnails in search panel"_s);
+            }
+        }
+
+        // 2. Reopen via Arke previewFile on file B (different size & kind): must start cloaked and reveal on frameSwapped.
+        WNDCLASSW arkeClass {};
+        arkeClass.hInstance = ::GetModuleHandleW(nullptr);
+        arkeClass.lpfnWndProc = ::DefWindowProcW;
+        arkeClass.lpszClassName = L"ArkeWindow";
+        const ATOM arkeAtom = ::RegisterClassW(&arkeClass);
+        // Visible on this test's isolated desktop so QuickLook::watch() does not dismiss it as gone().
+        HWND arkeOwner = ::CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"ArkeWindow", L"", WS_POPUP,
+            0, 0, 16, 16, nullptr, nullptr, arkeClass.hInstance, nullptr);
+        if (arkeOwner)
+            ::ShowWindow(arkeOwner, SW_SHOWNOACTIVATE);
+        bool sawShow = false;
+        bool cloakedOnShow = false;
+        QElapsedTimer revealClock;
+        const auto watchShow = QObject::connect(lookWin, &QWindow::visibleChanged, lookWin, [&](bool visible) {
+            if (visible && !sawShow) {
+                sawShow = true;
+                revealClock.start();
+                cloakedOnShow = isCloaked(lookWin);
+            }
+        });
+        quickLook.previewFile(arkeOwner, fileB);
+        timeout.restart();
+        while ((!sawShow || look->reading() || !lookWin->isVisible() || isCloaked(lookWin))
+            && timeout.elapsed() < 2000)
+            pump(5);
+        QObject::disconnect(watchShow);
+        if (sawShow && !isCloaked(lookWin))
+            arkeRevealMs = revealClock.elapsed();
+        check(shownSamples(lookWin->contentItem()) == 0 && look->folderThumbnails().isEmpty(),
+            u"switching to text releases folder thumbnails"_s);
+        check(sawShow && cloakedOnShow, u"#844: reopening preview for Arke stays cloaked until fresh frame renders"_s);
+        check(lookWin->isVisible() && !isCloaked(lookWin), u"#844: reopened preview reveals once fresh frame swaps"_s);
+        check(arkeRevealMs >= 0 && arkeRevealMs < 250, u"#844: Arke reopen uncloaks via frameSwapped before 300 ms fallback"_s);
+        check(saveGrab(lookWin, output.filePath(u"arke-reopened.png"_s)), u"#844: reopened preview renders cleanly"_s);
+
+        // 3. Reopening the exact same file (same geometry) still uncloaks via frameSwapped, not fallback timeout.
+        quickLook.close();
+        pump(20);
+        sawShow = false;
+        cloakedOnShow = false;
+        const auto watchSame = QObject::connect(lookWin, &QWindow::visibleChanged, lookWin, [&](bool visible) {
+            if (visible && !sawShow) {
+                sawShow = true;
+                revealClock.start();
+                cloakedOnShow = isCloaked(lookWin);
+            }
+        });
+        quickLook.previewFile(arkeOwner, fileB);
+        timeout.restart();
+        while ((!sawShow || look->reading() || !lookWin->isVisible() || isCloaked(lookWin))
+            && timeout.elapsed() < 2000)
+            pump(5);
+        QObject::disconnect(watchSame);
+        if (sawShow && !isCloaked(lookWin))
+            sameFileRevealMs = revealClock.elapsed();
+        check(sawShow && cloakedOnShow && lookWin->isVisible() && !isCloaked(lookWin),
+            u"#844: reopening same file stays cloaked and reveals on fresh frame"_s);
+        check(sameFileRevealMs >= 0 && sameFileRevealMs < 250,
+            u"#844: same-file reopen uncloaks via frameSwapped before 300 ms fallback"_s);
+
+        // 4. Closing immediately on show (before frame swaps) leaves window hidden and uncloaked.
+        quickLook.close();
+        pump(20);
+        bool closedOnShow = false;
+        const auto watchClose = QObject::connect(lookWin, &QWindow::visibleChanged, lookWin, [&](bool visible) {
+            if (visible && !closedOnShow) {
+                closedOnShow = true;
+                quickLook.close();
+            }
+        });
+        look->show({.path = fileA, .name = u"合同定稿.txt"_s});
+        timeout.restart();
+        while (!closedOnShow && timeout.elapsed() < 2000)
+            pump(10);
+        QObject::disconnect(watchClose);
+        pump(20);
+        check(closedOnShow && !lookWin->isVisible() && !isCloaked(lookWin),
+            u"#844: closing before first frame hides cleanly without leaving cloak"_s);
+
+        // 5. Without frameSwapped, window starts cloaked and fallback timeout still uncloaks it.
+        {
+            const QSignalBlocker noFrame(lookWin);
+            look->show({.path = fileA, .name = u"合同定稿.txt"_s});
+            timeout.restart();
+            while ((look->reading() || !lookWin->isVisible()) && timeout.elapsed() < 2000)
+                pump(10);
+            check(lookWin->isVisible() && isCloaked(lookWin),
+                u"#844: without frameSwapped, window starts cloaked"_s);
+            timeout.restart();
+            while (isCloaked(lookWin) && timeout.elapsed() < 1500)
+                pump(20);
+            check(lookWin->isVisible() && !isCloaked(lookWin),
+                u"#844: fallback timeout uncloaks window even without frameSwapped"_s);
+        }
+        quickLook.close();
+        if (arkeOwner)
+            ::DestroyWindow(arkeOwner);
+        if (arkeAtom)
+            ::UnregisterClassW(L"ArkeWindow", arkeClass.hInstance);
+    }
+
+    // A result preview takes no focus. Moving or stretching it across the
+    // search box must still put it in front (官网 ade02b77).
+    {
+        QWindow launcher;
+        launcher.setFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+        const QPoint origin = launcher.screen()->availableGeometry().topLeft() + QPoint(12, 12);
+        launcher.setGeometry(QRect(origin, QSize(260, 180)));
+        launcher.show();
+        pump(20);
+        FilePreview preview;
+        WindowFrame frame(false);
+        std::unique_ptr<QObject> root;
+        preview.setLauncherWindow(&launcher);
+        preview.setBuiltInOnly(true);
+        preview.setUserSize({360, 280});
+        preview.setWindowFactory([&]() {
+            QQmlComponent component(engine, u"WinShun"_s, u"PreviewWindow"_s);
+            root.reset(component.createWithInitialProperties({
+                {u"preview"_s, QVariant::fromValue(&preview)}, {u"frame"_s, QVariant::fromValue(&frame)}}));
+            auto* win = qobject_cast<QQuickWindow*>(root.get());
+            if (win) {
+                win->create();
+                frame.setWindow(win);
+                frame.setNoActivate(true);
+                frame.setResizable(true);
+            }
+            return win;
+        });
+        preview.show({.path = fileA, .name = u"合同定稿.txt"_s});
+        timeout.restart();
+        while ((preview.reading() || !preview.window() || isCloaked(preview.window())) && timeout.elapsed() < 2500)
+            pump(10);
+        auto* win = preview.window();
+        check(win && win->isVisible(), u"result preview opens"_s);
+        if (win) {
+            const auto above = [&] {
+                for (HWND w = ::GetWindow(reinterpret_cast<HWND>(launcher.winId()), GW_HWNDPREV); w; w = ::GetWindow(w, GW_HWNDPREV))
+                    if (w == reinterpret_cast<HWND>(win->winId()))
+                        return true;
+                return false;
+            };
+            win->setPosition(origin + QPoint(280, 0));
+            pump(30);
+            check(!above(), u"beside the search box"_s);
+            win->setPosition(origin + QPoint(120, 0));
+            pump(30);
+            check(above(), u"dragged over the search box"_s);
+            auto* summary = visualNamed(win->contentItem(), u"previewSummary"_s);
+            check(summary && summary->property("text").toString().contains(u"UTF-8"_s)
+                    && !summary->property("truncated").toBool(), u"narrow preview shows the encoding in full"_s);
+            check(saveGrab(win, output.filePath(u"result-overlap.png"_s)), u"narrow result preview"_s);
+            win->setPosition(origin + QPoint(280, 0));
+            pump(30);
+            check(!above(), u"back beside the search box"_s);
+            launcher.setPosition(origin + QPoint(380, 0));
+            pump(60);
+            win->setGeometry(QRect(origin, QSize(360, 280)));
+            pump(30);
+            check(!above(), u"before resizing beside the search box"_s);
+            win->resize(420, 280);
+            pump(30);
+            check(above(), u"resized over the search box"_s);
+            preview.close();
+        }
+    }
+
+    QFile report(output.filePath(u"preview-reveal.json"_s));
+    if (report.open(QIODevice::WriteOnly)) {
+        report.write(QJsonDocument(QJsonObject {
+            {u"passed"_s, passed},
+            {u"folder_cache_bytes"_s, addedBytes},
+            {u"arke_reveal_ms"_s, arkeRevealMs},
+            {u"same_file_reveal_ms"_s, sameFileRevealMs},
+            {u"checks"_s, checks},
+        }).toJson());
+        report.close();
+    }
+    say(u"preview reveal (#844): %1 checks, arke=%2 ms, same=%3 ms, %4"_s
+        .arg(checks.size()).arg(arkeRevealMs).arg(sameFileRevealMs).arg(passed ? u"passed" : u"FAILED"));
+    return passed;
+}
+
 bool checkShortcutPanels(QQmlEngine* engine, const QDir& output)
 {
     QTemporaryDir temporary;
@@ -2177,7 +2529,7 @@ bool checkShortcutPanels(QQmlEngine* engine, const QDir& output)
         };
         // Programs made up in the temporary folder: no icon of their own is
         // what the log should say of them (madeUpProgramIcon), not a warning to count.
-        g_madeUpPrograms.append(temporary.path());
+        g_madeUpPrograms.append(QDir::toNativeSeparators(temporary.path() + u'/')); // as Windows logs the path
         for (const AdminCase& test : adminCases) {
             SearchResult result;
             result.name = test.name;
@@ -2780,7 +3132,7 @@ bool checkKeywordScope(QQmlEngine* engine, const QDir& output)
             return false;
         }
         manifest.write(R"({"manifest":1,"id":"test.keys","name":"Keys fixture","version":"1.0.0","commands":[
-            {"id":"sum","keyword":"sum","title":"求和","run":{"items":[{"id":"r","title":"3*7 = 21"}]}},
+            {"id":"sum","keyword":"sum","title":"求和","icon":"ph:arrows-clockwise","run":{"items":[{"id":"r","title":"3*7 = 21"}]}},
             {"id":"calc","keyword":"calc","mode":"instant","title":"Calc","run":{"items":[{"id":"r","title":"1+1 = 2"}]}}]})");
     }
     plugin::Host host({.userPluginDir = temporary.filePath(u"plugins"_s)});
@@ -2817,7 +3169,7 @@ bool checkKeywordScope(QQmlEngine* engine, const QDir& output)
     launcher.setWindow(window);
     frame.setWindow(window);
     placement.setWindow(window);
-    placement.rememberWidth(760, 640);
+    placement.rememberWidth(640, 640);
     showOffScreen(window);
     placement.placeOn(window->screen());
 
@@ -2906,8 +3258,24 @@ bool checkKeywordScope(QQmlEngine* engine, const QDir& output)
         const QString wordsGo = start.scope == Launcher::Apps ? QCoreApplication::translate("ws::Launcher", "改搜应用")
                                                               : QCoreApplication::translate("ws::Launcher", "改搜文件名");
         check(launcher.keyHints().value(u"tab"_s).toString() == wordsGo, start.name + u": Shift+Tab says where the words go"_s);
-        if (!pictured)
+        if (!pictured) {
             pictured = saveGrab(window, output.filePath(u"keyword-scope-command.png"_s));
+            // Check the rendered strokes. A white tint can still leave a grey glyph.
+            const auto* slot = visualNamed(tabs, u"pluginIconSlot"_s);
+            int peak = 0;
+            if (slot) {
+                const QImage image = window->grabWindow();
+                const qreal scale = image.devicePixelRatio();
+                const QRect area = QRectF(slot->mapToScene(QPointF()) * scale, slot->size() * scale)
+                                       .toAlignedRect().intersected(image.rect());
+                for (int y = area.top(); y <= area.bottom(); ++y)
+                    for (int x = area.left(); x <= area.right(); ++x) {
+                        const QColor c = image.pixelColor(x, y);
+                        peak = std::max(peak, std::min({c.red(), c.green(), c.blue()}));
+                    }
+            }
+            check(peak >= 220, u"command icon has white strokes (peak %1)"_s.arg(peak));
+        }
         erase(4);
         check(launcher.query() == u"sum" && launcher.scope() == start.scope && launcher.fileType() == fileType
                 && launcher.pluginKeyword().isEmpty() && tabs->property("current").toInt() == start.tab,
@@ -2945,6 +3313,48 @@ bool checkKeywordScope(QQmlEngine* engine, const QDir& output)
         say(u"keyword scope, %1: \"sum\" a name, \"sum 3*7\" in 全部 › 求和, back when erased"_s.arg(start.name));
     }
     check(pictured, u"the command's picture"_s);
+    // Favorite folder keyword followed by space ("dv " / "dv alpha") searches directly
+    // inside that folder without needing Tab first (#867).
+    {
+        const QString devDir = QDir::toNativeSeparators(temporary.filePath(u"launcher-dev"_s));
+        const QString siblingDir = QDir::toNativeSeparators(temporary.filePath(u"launcher-other"_s));
+        QDir().mkpath(devDir);
+        QDir().mkpath(siblingDir);
+        if (QFile f(QDir(devDir).filePath(u"alpha-inside.txt"_s)); f.open(QIODevice::WriteOnly)) f.write("in");
+        if (QFile f(QDir(siblingDir).filePath(u"alpha-outside.txt"_s)); f.open(QIODevice::WriteOnly)) f.write("out");
+        Favorites favs(temporary.filePath(u"folder-kw-favorites.json"_s));
+        Favorite folderFav = favoriteForPath(devDir, true);
+        folderFav.keyword = u"dv"_s;
+        favs.add(folderFav);
+        launcher.setFavorites(&favs);
+        launcher.setScope(Launcher::All);
+
+        launcher.setQuery(u"dv"_s);
+        settled();
+        check(launcher.results()->count() > 0 && pathtext::samePath(launcher.results()->at(0)->path, devDir),
+            u"#867: folder keyword alone puts the favorite folder at row 1"_s);
+
+        launcher.setQuery(u"dv "_s);
+        settled();
+        bool sawInsideOnBlank = false;
+        for (int i = 0; i < launcher.results()->count(); ++i) {
+            if (launcher.results()->at(i)->name == u"alpha-inside.txt")
+                sawInsideOnBlank = true;
+        }
+        check(sawInsideOnBlank, u"#867: folder keyword + space lists files inside the favorite folder"_s);
+
+        launcher.setQuery(u"dv alpha"_s);
+        settled();
+        bool foundInside = false;
+        bool leakedOutside = false;
+        for (int i = 0; i < launcher.results()->count(); ++i) {
+            const SearchResult* r = launcher.results()->at(i);
+            if (r->name == u"alpha-inside.txt") foundInside = true;
+            if (r->name == u"alpha-outside.txt") leakedOutside = true;
+        }
+        check(foundInside && !leakedOutside, u"#867: folder keyword + space + query searches strictly inside the favorite folder"_s);
+        launcher.setFavorites(nullptr);
+    }
     launcher.setQuery({});
     settled();
     window->hide();

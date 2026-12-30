@@ -477,6 +477,8 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
     if (const auto files = fromSearch && action == Open && fileRow(r) ? commandFiles() : std::nullopt) {
         const Favorite& command = files->command;
         remember(command.path, m_shownText);
+        if (!command.runAsAdmin)
+            emit launchingExternal();
         shell::runCustom(command.command, command.workingDirectory, r.path, reportFailure(command.name),
             {command.silent, command.runAsAdmin});
         emit dismissRequested();
@@ -538,8 +540,9 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
         performPlugin(r, action);
         return;
     }
-    if (action == Alternate)
-        action = Open; // Shift+Enter means something to a plugin's row only
+    const bool trayProgram = r.inTray && r.isProgram() && !r.missing;
+    if (action == Alternate && !trayProgram)
+        action = Open; // Shift+Enter: plugin row's third action, or launch a new instance of a tray app (GitHub #859)
     // A favorite app uninstalled, a place gone with an update of Windows.
     if (r.missing && r.isApp() && (action == Open || action == RunAsAdmin || action == Reveal || action == CopyItem)) {
         flash(tr("“%1” 已不存在；右键可从收藏夹移除").arg(r.name));
@@ -666,6 +669,7 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
     switch (action) {
     case OpenWithProgram:
         remember(r.path, m_shownText);
+        emit launchingExternal();
         shell::openWith(program, r.path, reportFailure(QFileInfo(program).fileName()));
         if (fromSearch)
             markOpened(r);
@@ -679,8 +683,11 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
             contentopen::open(r.path, r.line, reportFailure(r.name)); // at the matching line, in an editor that can
         else if (fromSearch && openTerminalTypedIn(r, action == RunAsAdmin))
             ; // a terminal's program, typed in a folder: opened there (GitHub #430)
-        else if (action != Open || !r.isDir || !m_folderOpener || !m_folderOpener(r.path))
+        else if (action != Open || !r.isDir || !m_folderOpener || !m_folderOpener(r.path)) {
+            if (action == Open && !r.isDir)
+                emit launchingExternal();
             shell::open(r.path, action == RunAsAdmin, reportFailure(r.name));
+        }
         if (fromSearch)
             markOpened(r);
         if (fromSearch && action == Open)
@@ -756,6 +763,7 @@ void Launcher::performApp(const SearchResult& app, Action action, bool fromSearc
 {
     switch (action) {
     case Open:
+    case Alternate:
     case RunAsAdmin:
         if (action == RunAsAdmin && !app.elevatable) {
             flash(tr("“%1”不能以管理员身份运行").arg(app.name));
@@ -767,8 +775,11 @@ void Launcher::performApp(const SearchResult& app, Action action, bool fromSearc
             break;
         }
         // A terminal found while typing in a folder opens in that folder (terminalTypedIn).
-        if (!fromSearch || !openTerminalTypedIn(app, action == RunAsAdmin))
+        if (!fromSearch || !openTerminalTypedIn(app, action == RunAsAdmin)) {
+            if (action != RunAsAdmin)
+                emit launchingExternal();
             shell::launchApp(app.path, action == RunAsAdmin, reportFailure(app.name));
+        }
         emit dismissRequested();
         break;
     case Reveal:
@@ -777,10 +788,13 @@ void Launcher::performApp(const SearchResult& app, Action action, bool fromSearc
             return;
         }
         remember(app.path, m_shownText);
-        if (app.isPackagedApp())
-            shell::open(app.target); // its install folder; the folder above it is not readable
-        else
+        if (app.isPackagedApp()) {
+            // Its install folder; the folder above it is not readable.
+            if (!m_folderOpener || !m_folderOpener(app.target))
+                shell::open(app.target);
+        } else if (!m_revealer || !m_revealer(app.target)) {
             shell::reveal(app.target);
+        }
         emit dismissRequested();
         break;
     case CopyItem:
@@ -892,12 +906,15 @@ void Launcher::performPlace(const SearchResult& place, Action action, bool fromS
             emit keysRequested(place.target, place.name);
         else if (place.isCommand() && isWebAddress(place.target)) // a web favorite: as its site's row opens
             openWebPage(place.target);
-        else if (runline::isPath(place.path))
-            shell::runLine(place.target, place.runAsAdmin || action == RunAsAdmin, reportFailure(place.name), place.workingDirectory);
-        else if (place.isCommand())
-            shell::runCustom(place.target, place.workingDirectory, place.words, reportFailure(place.name),
-                {place.silent, place.runAsAdmin || action == RunAsAdmin});
-        else
+        else if (const bool runLine = runline::isPath(place.path); runLine || place.isCommand()) {
+            const bool admin = place.runAsAdmin || action == RunAsAdmin;
+            if (!admin)
+                emit launchingExternal();
+            if (runLine)
+                shell::runLine(place.target, admin, reportFailure(place.name), place.workingDirectory);
+            else
+                shell::runCustom(place.target, place.workingDirectory, place.words, reportFailure(place.name), {place.silent, admin});
+        } else
             shell::run(place.target, reportFailure(place.name));
         emit dismissRequested();
         break;
@@ -1305,7 +1322,8 @@ void Launcher::performMany(const SearchResults& items, Action action, const Serv
             } else if (r.isApp()) {
                 if (admin && !r.elevatable)
                     continue;
-                shell::launchApp(r.path, admin, reportFailure(r.name));
+                if (!(r.inTray && !admin && showTrayWindow(r)))
+                    shell::launchApp(r.path, admin, reportFailure(r.name));
             } else {
                 if (!exists(r.path) || (admin && (r.isDir || !shell::canRunAsAdministrator(r.path))))
                     continue;

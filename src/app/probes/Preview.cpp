@@ -316,6 +316,7 @@ qint64 longestBlock(int ms, const std::function<bool()>& until, qint64* took)
     clock.start();
     qint64 last = 0;
     qint64 longest = 0;
+    QEventLoop loop; // let deleteLater run between pages, as in the application
     QTimer tick;
     tick.setTimerType(Qt::PreciseTimer);
     tick.setInterval(1);
@@ -323,11 +324,13 @@ qint64 longestBlock(int ms, const std::function<bool()>& until, qint64* took)
         const qint64 now = clock.elapsed();
         longest = std::max(longest, now - last);
         last = now;
+        if (now >= ms || until())
+            loop.quit();
     });
-    tick.start();
-    while (clock.elapsed() < ms && !until())
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
-    tick.stop();
+    if (!until()) {
+        tick.start();
+        loop.exec();
+    }
     if (took)
         *took = clock.elapsed();
     return longest;
@@ -337,6 +340,8 @@ QString previewLanguage(const QStringList& args)
 {
     if (args.contains(u"--russian"_s))
         return u"ru"_s;
+    if (args.contains(u"--traditional"_s))
+        return u"zh_TW"_s;
     return args.contains(u"--english"_s) ? u"en"_s : u"zh"_s;
 }
 
@@ -500,8 +505,8 @@ void prepare(const QStringList& args)
     else
         qputenv("QT_QUICK_BACKEND", "software"); // renders without a window on screen
     qputenv("QT_QPA_PLATFORM", resultsMode || nativeWeb ? "windows:fontengine=freetype" : "windows:fontengine=gdi");
-    if (args.contains(u"--preview-interactions"_s) || args.contains(u"--archive-preview"_s) || args.contains(u"--audio-preview"_s)
-        || (args.contains(u"--pdf-preview"_s) && valueAfter(args, u"--renderer") != u"d3d11")) {
+    if (args.contains(u"--preview-interactions"_s) || args.contains(u"--archive-preview"_s)
+        || ((args.contains(u"--audio-preview"_s) || args.contains(u"--pdf-preview"_s)) && valueAfter(args, u"--renderer") != u"d3d11")) {
         qputenv("QT_QPA_PLATFORM", "offscreen");
         qputenv("QT_QUICK_BACKEND", "software");
         qputenv("QT_QPA_FONTDIR", qgetenv("WINDIR") + "/Fonts");
@@ -564,11 +569,13 @@ int run(const QStringList& args)
     });
     if (valueAfter(args, runtimeMode ? kRuntimeFlag : resultsMode ? kResultsFlag : cardsMode ? kAiCardsFlag : pluginUiMode ? kPluginUiFlag : settingsMode ? kSettingsFlag : kPluginsFlag).isEmpty()) {
         std::fprintf(stderr, "usage: WinShun --preview-plugins <file.png> [--dark] [--scale 1.5] [--dialog | --dialog-allow | --dialog-aside] [--updates] [--log-many] [--page ai] [--elevated] [--open]\n"
-                             "       WinShun --preview-settings <folder> [--english | --russian] [--dark] [--scale 1.5] [--tree] [--edges] [--renderer d3d11] [--builtins] [--open]\n");
+                             "       WinShun --preview-settings <folder> [--english | --russian | --traditional] [--dark] [--scale 1.5] [--tree] [--edges] [--renderer d3d11] [--builtins] [--open]\n");
         return 2;
     }
     g_previous = qInstallMessageHandler(countWarnings);
-    hurryAnimations();
+    // A script can read the foreground during the normal 120 ms fade-out.
+    if (!runtimeMode || !args.contains(u"--live"_s) || !args.contains(u"--normal-animations"_s))
+        hurryAnimations();
     QGuiApplication::styleHints()->setCursorFlashTime(0); // a caret that blinks makes two pictures of one state
     g_edges = args.contains(u"--edges"_s) || args.contains(u"--tree"_s);
     QGuiApplication::styleHints()->setColorScheme(args.contains(u"--dark"_s) ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);

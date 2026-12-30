@@ -411,7 +411,7 @@ class Plugin:
 
     def update_ui(self, id="main", **options):
         """Updates an open host-rendered UI window (patch, values, footer,
-        notice, toolbar, body, title, subtitle, collapsed, alwaysOnTop, focus, activate)."""
+        notice, toolbar, body, title, subtitle, collapsed, alwaysOnTop, scrollable, focus, activate)."""
         args = {"id": str(id)}
         args.update({k: v for k, v in options.items() if v is not None})
         return self.tool("ui_update", **args)
@@ -559,7 +559,9 @@ class Plugin:
                               trigger=params.get("trigger", ""), files=params.get("files") or [])
             if self._on_action is None:
                 text = a.item.get("copy", a.item.get("title", ""))
-                result = [copy(text), notify("已复制" if self.locale == "zh" else "Copied"), hide()]
+                loc = self.locale.lower()
+                copied = "已複製" if loc in ("zh_tw", "zh-tw", "zh_hant", "zh-hant") else ("已复制" if loc.startswith("zh") else "Copied")
+                result = [copy(text), notify(copied), hide()]
             else:
                 try:
                     result = self._on_action(a, self)

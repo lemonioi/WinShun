@@ -749,17 +749,41 @@ void panelQuickFilters(QQmlEngine* engine, const QDir& output, Checks& check)
     settle(window);
     check(!on(0) && !launcher.filtersActive() && launcher.sizeChoice() == 0 && files().size() == 4, u"quick filters: 清除全部 switches them off"_s);
 
-    // 名称 (GitHub #457): three boxes under its row, what they say a condition as a quick filter's.
+    // 名称 (GitHub #457): the boxes under its row make one condition, like a quick filter.
+    if (QCoreApplication::arguments().contains(u"--narrow"_s)) {
+        window->resize(window->minimumWidth(), 760);
+        settle(window);
+    }
     auto* nameRow = item(window->contentItem(), u"panelFilterName"_s);
     auto* nameStarts = item(window->contentItem(), u"panelNameStarts"_s);
+    auto* nameContains = item(window->contentItem(), u"panelNameContains"_s);
     auto* nameLacks = item(window->contentItem(), u"panelNameLacks"_s);
     check(nameRow && nameRow->isVisible() && nameStarts && nameLacks && !nameStarts->isVisible(), u"name filter: a row, its boxes away until asked for"_s);
     if (!nameRow || !nameStarts || !nameLacks) return;
     click(nameRow);
     check(nameStarts->isVisible() && nameLacks->isVisible() && !launcher.filtersActive(), u"name filter: a click shows the boxes, nothing narrowed yet"_s);
+    check(nameContains && nameContains->isVisible(), u"name filter: the sidebar offers Contains"_s);
+    window->grabWindow().save(output.filePath(u"panel-name-fields.png"_s));
+    if (nameContains) {
+        const auto focused = [](QQuickItem* box) { return std::ranges::any_of(box->childItems(), &QQuickItem::hasFocus); };
+        auto* nameEnds = item(window->contentItem(), u"panelNameEnds"_s);
+        if (nameEnds) {
+            key(nameStarts, Qt::Key_Tab);
+            check(focused(nameEnds), u"name filter: Tab from Starts with to Ends with"_s);
+            key(nameEnds, Qt::Key_Tab);
+            check(focused(nameContains), u"name filter: Tab from Ends with to Contains"_s);
+            key(nameContains, Qt::Key_Tab);
+            check(focused(nameLacks), u"name filter: Tab from Contains to Without"_s);
+        }
+    }
     check(nameLacks->mapToItem(sidebar, QPointF(nameLacks->width(), 0)).x() <= sidebar->width() + 0.5, u"name filter: the boxes stay inside the side bar"_s);
     click(nameRow);
     check(!nameStarts->isVisible(), u"name filter: empty, a second click puts the boxes away"_s);
+    launcher.setNameFilter(u"!"_s, u"!"_s, u"!"_s);
+    settle(window);
+    const QString twoFields = QCoreApplication::translate("Panel", "%1 项").arg(2);
+    check(launcher.nameFilterSet() && nameRow->property("value").toString() == twoFields,
+        u"name filter: ! is literal at either end, ignored alone in exclusions: "_s + nameRow->property("value").toString());
     launcher.setNameFilter({}, u"REPORT"_s, {});
     settle(window);
     check(launcher.filtersActive() && launcher.nameFilterSet() && nameStarts->isVisible() && files().size() == 4,
@@ -775,8 +799,16 @@ void panelQuickFilters(QQmlEngine* engine, const QDir& output, Checks& check)
     launcher.setNameFilter(u"wsquick"_s, {}, u"docx !nothing"_s);
     settle(window);
     check(files() == QStringList({u"Q:\\work\\wsquick report.log"_s}), u"name filter: words kept out, beside a quick filter: "_s + files().join(u" | "_s));
-    check(nameRow->property("value").toString() == u"2 项" && nameRow->property("marked").toBool(),
+    check(nameRow->property("value").toString() == twoFields && nameRow->property("marked").toBool(),
         u"name filter: the row says how many of its boxes are set: "_s + nameRow->property("value").toString());
+    check(std::ranges::none_of(nameRow->childItems(), [](QQuickItem* child) { return child->property("truncated").toBool(); }),
+        u"name filter: the label and count both fit"_s);
+    if (auto* clear = item(sidebar, u"panelFilterClear"_s)) {
+        for (auto* child : clear->parentItem()->childItems()) {
+            if (child->isVisible() && child->property("text").toString() == QCoreApplication::translate("Panel", "筛选"))
+                check(child->x() + child->width() <= clear->x(), u"filters: the heading stays clear of Clear all"_s);
+        }
+    }
     check(launcher.query() == u"wsquick", u"name filter: the search box keeps what was typed"_s);
     check(window->grabWindow().save(output.filePath(u"panel-name-filter.png"_s)), u"capture the name filter, set"_s);
     click(nameRow);
@@ -841,21 +873,38 @@ void panelQuickFilters(QQmlEngine* engine, const QDir& output, Checks& check)
     auto* bar = item(window->contentItem(), u"panelFilterBar"_s);
     check(chip && bar && chip->isVisible() && item(bar, u"panelQuickFilter_0"_s) == chip && item(bar, u"panelQuickFilterAdd"_s),
         u"quick filters: chips in the line over the rows"_s);
-    if (chip) {
-        click(chip);
+    const auto clickChip = [&](QQuickItem* target) {
+        // With longer translations even the Name chip can be past the right edge.
+        const QPointF middle = bar->mapToScene({bar->width() / 2, bar->height() / 2});
+        const qreal x = target->mapToScene({target->width() / 2, 0}).x();
+        if (x > middle.x()) {
+            QWheelEvent wheel(middle, window->mapToGlobal(middle), {}, QPoint(0, qRound(middle.x() - x)),
+                Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(window, &wheel);
+            settle(window);
+        }
+        click(target);
+    };
+    if (chip && bar) {
+        clickChip(chip);
         check(on(0) && chip->property("active").toBool() && files().size() == 2, u"quick filters: a chip over the rows switches one on"_s);
         check(window->grabWindow().save(output.filePath(u"panel-quick-filters-top.png"_s)), u"capture the quick filters over the rows"_s);
     }
     // 名称 there: a chip, its boxes beside it in the line.
     launcher.clearFilters();
+    if (QCoreApplication::arguments().contains(u"--narrow"_s))
+        window->resize(window->minimumWidth(), 760);
     settle(window);
     auto* nameChip = item(bar, u"panelFilterName"_s);
     auto* topStarts = item(bar, u"panelNameStarts"_s);
     check(nameChip && topStarts && nameChip->isVisible() && !topStarts->isVisible(), u"name filter: a chip over the rows, its boxes away"_s);
     if (nameChip && topStarts) {
-        click(nameChip);
+        clickChip(nameChip);
         check(topStarts->isVisible(), u"name filter: the chip shows the boxes in the line"_s);
         auto* topLacks = item(bar, u"panelNameLacks"_s);
+        auto* topContains = item(bar, u"panelNameContains"_s);
+        check(topContains && topContains->isVisible(), u"name filter: the strip offers Contains"_s);
+        window->grabWindow().save(output.filePath(u"panel-name-fields-top.png"_s));
         auto* clear = item(bar, u"panelFilterLayoutKey"_s);
         const qreal right = topLacks ? topLacks->mapToItem(bar, QPointF(topLacks->width(), 0)).x() : 0;
         check(topLacks && clear && right > 0 && right <= clear->mapToItem(bar, QPointF(0, 0)).x(),
@@ -872,6 +921,62 @@ void panelQuickFilters(QQmlEngine* engine, const QDir& output, Checks& check)
     launcher.clearFilters();
     launcher.setPanelFiltersOnTop(false);
     settle(window);
+    // The words in 内容 stay in the file. Only the name must contain both other words.
+    {
+        const auto entries = index.index();
+        const auto lock = entries->writeLock();
+        const EntryId rootId = entries->addRoot(QDir::toNativeSeparators(profile.path()).toStdString());
+        for (const QString& name : {u"年度报告-v2终稿.txt"_s, u"年度报告-v1终稿.txt"_s, u"年度预算-v2终稿.txt"_s}) {
+            QFile file(profile.filePath(name));
+            if (!file.open(QIODevice::WriteOnly) || file.write("agreement") != 9) {
+                check(false, u"create content search fixture"_s);
+                return;
+            }
+            entries->add(rootId, name.toStdString(), 0);
+        }
+    }
+    launcher.setContentOptions(true, {u"txt"_s}, {}, true, false);
+    launcher.setScope(Launcher::Content);
+    launcher.contentPane()->setOpened(false);
+    const auto contentHits = [&](int count) {
+        QElapsedTimer timer;
+        timer.start();
+        while ((launcher.searching() || launcher.results()->count() != count) && timer.elapsed() < 5000)
+            turnEvents(10);
+        settle(window);
+        return !launcher.searching() && launcher.results()->count() == count;
+    };
+    launcher.setQuery(u"agreement"_s);
+    check(contentHits(3), u"content: three files contain agreement"_s);
+    if (auto* field = item(window->contentItem(), u"panelNameContains"_s)) {
+        if (!field->isVisible())
+            click(item(window->contentItem(), u"panelFilterName"_s));
+        window->grabWindow().save(output.filePath(u"panel-content-fields.png"_s));
+        field->setProperty("text", u"V2 报告"_s);
+        QMetaObject::invokeMethod(field, "editingFinished");
+        check(contentHits(1) && launcher.query() == u"agreement"
+                && launcher.results()->pathAt(0).endsWith(u"年度报告-v2终稿.txt"),
+            u"content: Contains matches every word in the name without changing the content query"_s);
+        window->grabWindow().save(output.filePath(u"panel-content-contains.png"_s));
+        launcher.clearFilters();
+        check(contentHits(3) && field->property("text").toString().isEmpty(),
+            u"content: clearing the name filter restores every content hit"_s);
+    }
+    // #916: after removing the last extension, the same three .txt files
+    // must be left out, even when the built-in document formats are on.
+    placement.rememberWidth(640, 640);
+    launcher.setPanel(false);
+    for (const bool documents : {true, false}) {
+        launcher.setContentOptions(true, {}, {}, true, documents);
+        launcher.setQuery(documents ? u"agreemen"_s : u"agreem"_s);
+        const bool empty = contentHits(0);
+        const QString label = launcher.contentFilesLabel();
+        check(empty && window->property("showEmptyState").toBool() && label.isEmpty() != documents && !label.contains(u".txt"),
+            u"content: empty extension list excludes txt (documents %1), hits %2, label %3"_s.arg(documents)
+                .arg(launcher.results()->count()).arg(label));
+        check(window->grabWindow().save(output.filePath(documents ? u"documents-only.png"_s : u"no-extensions.png"_s)),
+            u"capture the content scope with no explicit extensions"_s);
+    }
     check(!window->isActive(), u"quick filter checks keep the native window inactive"_s);
     window->hide();
 }
@@ -1086,14 +1191,18 @@ bool checkNavigationWorkflows(QQmlEngine* engine, const QDir& output)
     QObject context;
     int warnings = 0;
     QObject::connect(engine, &QQmlEngine::warnings, &context, [&](const QList<QQmlError>& errors) { warnings += errors.size(); });
-    clipboardGroups(engine, output, check);
-    clipboardSources(engine, output, check);
-    clipboardRowsWheel(engine, output, check);
-    keywordSpace(engine, check);
-    displayGroups(check);
-    panelSidebar(engine, output, check);
-    panelQuickFilters(engine, output, check);
-    folderGroups(engine, output, check);
+    if (QCoreApplication::arguments().contains(u"--name-filters"_s)) {
+        panelQuickFilters(engine, output, check);
+    } else {
+        clipboardGroups(engine, output, check);
+        clipboardSources(engine, output, check);
+        clipboardRowsWheel(engine, output, check);
+        keywordSpace(engine, check);
+        displayGroups(check);
+        panelSidebar(engine, output, check);
+        panelQuickFilters(engine, output, check);
+        folderGroups(engine, output, check);
+    }
     check(warnings == 0, u"production QML emits no warnings"_s);
     QFile file(output.filePath(u"navigation-workflows.json"_s));
     if (!file.open(QIODevice::WriteOnly)) return false;
@@ -3271,7 +3380,7 @@ bool checkDialogRuleSettings(QQuickWindow* window, SettingsEditor* editor, const
         [&](const QString& text, bool done) { editor->setDialogRuleStatus(text, !done); });
     HWND followed = nullptr;
     DialogJump::Callbacks callbacks;
-    callbacks.setHotkey = [](bool) { return true; };
+    callbacks.setHotkey = [](const QString&) { return true; };
     callbacks.dialogChanged = [&](HWND dialog) { followed = dialog; };
     DialogJump jump(std::move(callbacks));
     QObject::connect(&store, &DialogRuleStore::changed, editor, [&] { jump.lookAgain(); });
@@ -3540,6 +3649,228 @@ bool checkNavigationSettings(QQuickWindow* window, SettingsEditor* editor, const
     if (!file.open(QIODevice::WriteOnly)) return false;
     file.write(QJsonDocument(QJsonObject {{u"passed"_s, check.passed}, {u"checks"_s, check.rows}}).toJson());
     return check.passed;
+}
+
+bool checkPanelSortSelection(QQmlEngine* engine, const QDir& output)
+{
+    Checks check;
+    DemoSearch demo(engine, true);
+    check(demo.window != nullptr, u"panel sort selection: the search window loads: "_s + demo.error);
+    if (!demo.window)
+        return false;
+    QQuickWindow* window = demo.window;
+    Launcher& launcher = demo.launcher;
+    const QString sortIni = demo.profile.filePath(u"panel-sort.ini"_s);
+    launcher.loadPanelSort(sortIni);
+
+    constexpr FileTime kBase = 1780000000;
+    QString middlePath;
+    {
+        const auto files = demo.index.index();
+        const auto lock = files->writeLock();
+        const EntryId drive = files->addRoot("E:");
+        const EntryId folder = files->add(drive, "SortCases", EntryFlag::Directory);
+        files->setCreated(folder, kBase + 10 * 86400);
+        files->setModified(folder, kBase + 10 * 86400);
+        for (int i = 1; i <= 24; ++i) {
+            const QString name = u"排序测试_%1.txt"_s.arg(i, 2, 10, QLatin1Char('0'));
+            const EntryId id = files->add(folder, name.toStdString(), 0);
+            files->setCreated(id, kBase + static_cast<FileTime>(i) * 86400);
+            files->setModified(id, kBase + static_cast<FileTime>(25 - i) * 86400);
+            files->setSize(id, packSize(static_cast<std::uint64_t>(i) * 4096));
+            if (i == 12)
+                middlePath = u"E:\\SortCases\\"_s + name;
+        }
+    }
+    auto apps = std::make_shared<AppList>();
+    const QString ownExe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+    AppInfo helper {.name = u"排序测试助手"_s, .id = ownExe, .target = ownExe, .kind = AppKind::Desktop};
+    helper.prepare();
+    apps->push_back(std::move(helper));
+    demo.apps.setApps(apps);
+
+    const auto waitSearch = [&] {
+        QElapsedTimer limit;
+        limit.start();
+        while (launcher.searching() && limit.elapsed() < 3000)
+            settle(window);
+        settle(window);
+    };
+    const auto atTop = [](QQuickItem* view) {
+        if (!view)
+            return false;
+        const qreal top = view->property("originY").toReal() - view->property("topMargin").toReal();
+        return std::abs(view->property("contentY").toReal() - top) <= 1.5;
+    };
+
+    launcher.setScope(Launcher::All);
+    launcher.choosePanelSort(Launcher::BestMatch);
+    launcher.setQuery(u"排序测试"_s);
+    waitSearch();
+
+    QQuickItem* panelList = item(window->contentItem(), u"panelResultList"_s);
+    check(panelList != nullptr && launcher.results()->count() >= 25,
+        u"panel sort selection: panel list populated (%1 rows)"_s.arg(launcher.results()->count()));
+    check(launcher.results()->at(0) && launcher.results()->at(0)->isApp(),
+        u"panel sort selection: app starts at row 0 under BestMatch"_s);
+
+    // 1. Clicking Created descending in Scope::All (where an App with created=0
+    // was at row 0 before column sorting) must select row 0 and stay at the top.
+    launcher.sortBy(static_cast<int>(SortKey::Created));
+    waitSearch();
+    check(launcher.results()->at(0) && launcher.results()->at(0)->name == u"排序测试_24.txt"_s,
+        u"panel sort selection: newest-created file is at row 0"_s);
+    check(panelList && panelList->property("currentIndex").toInt() == 0 && launcher.currentRow() == 0,
+        u"panel sort selection: Created sort selects row 0 (got list=%1 launcher=%2)"_s
+            .arg(panelList ? panelList->property("currentIndex").toInt() : -99)
+            .arg(launcher.currentRow()));
+    check(atTop(panelList),
+        u"panel sort selection: Created sort scrolls list to top (contentY=%1)"_s
+            .arg(panelList ? panelList->property("contentY").toReal() : -1.0));
+    check(launcher.panelSortCustom(), u"panel sort selection: Created sort marks panelSortCustom"_s);
+    check(window->grabWindow().save(output.filePath(u"panel-sort-top.png"_s)),
+        u"panel sort selection: saved panel-sort-top.png"_s);
+
+    // 1b. Panel column sort persists across close/reopen and across INI reload,
+    // supports 3-state header cycling (desc -> asc -> Rank), and resets cleanly.
+    launcher.setPanel(false);
+    settle(window);
+    launcher.setPanel(true);
+    waitSearch();
+    check(launcher.panelSortKey() == int(SortKey::Created) && launcher.panelSortDescending(),
+        u"panel sort selection: reopening panel preserves Created desc sort"_s);
+    launcher.loadPanelSort(sortIni);
+    check(launcher.panelSortKey() == int(SortKey::Created) && launcher.panelSortDescending(),
+        u"panel sort selection: reloading Panel/Sort from INI restores Created desc"_s);
+    // Open column header menu to verify "恢复默认排序" entry and render it.
+    if (auto* page = window->property("panelPage").value<QObject*>()) {
+        QMetaObject::invokeMethod(page, "openColumns",
+            Q_ARG(QVariant, QVariant::fromValue(window->mapToGlobal(QPoint(320, 96)))), Q_ARG(QVariant, false));
+        settle(window);
+        if (auto* menu = page->property("columnMenu").value<QQuickWindow*>()) {
+            check(menu->isVisible(), u"panel sort selection: column menu opens"_s);
+            menu->contentItem()->polish();
+            pump(120);
+            check(menu->grabWindow().save(output.filePath(u"panel-columns-menu.png"_s)),
+                u"panel sort selection: saved panel-columns-menu.png"_s);
+        }
+        QMetaObject::invokeMethod(page, "closeColumns");
+        settle(window);
+    }
+    // 2nd click on Created -> Created asc; 3rd click -> back to Rank (default).
+    launcher.sortBy(static_cast<int>(SortKey::Created));
+    waitSearch();
+    check(launcher.panelSortKey() == int(SortKey::Created) && !launcher.panelSortDescending(),
+        u"panel sort selection: 2nd click flips Created to ascending"_s);
+    launcher.sortBy(static_cast<int>(SortKey::Created));
+    waitSearch();
+    check(launcher.panelSortKey() == int(SortKey::Rank) && !launcher.panelSortCustom(),
+        u"panel sort selection: 3rd click returns to default Rank and clears Panel/Sort"_s);
+    // Reset from a saved column sort via resetPanelSort().
+    launcher.sortBy(static_cast<int>(SortKey::Created));
+    waitSearch();
+    check(launcher.panelSortCustom(), u"panel sort selection: saved sort re-enables reset"_s);
+    launcher.resetPanelSort();
+    waitSearch();
+    check(launcher.panelSortKey() == int(SortKey::Rank) && !launcher.panelSortCustom(),
+        u"panel sort selection: resetPanelSort returns to default and clears saved sort"_s);
+    launcher.setPanel(false);
+    settle(window);
+    launcher.setPanel(true);
+    waitSearch();
+    check(launcher.panelSortKey() == int(SortKey::Rank),
+        u"panel sort selection: after reset, reopening panel stays at default Rank"_s);
+
+    // 2. A stale startPath (as left by preview handover in setPanel or reopenWhereLeft)
+    // must be cleared when the user chooses a new column sort.
+    launcher.results()->setStartPath(middlePath);
+    if (panelList) {
+        panelList->setProperty("currentIndex", 12);
+        QMetaObject::invokeMethod(panelList, "positionViewAtIndex", Q_ARG(int, 12), Q_ARG(int, 1));
+        settle(window);
+    }
+    launcher.sortBy(static_cast<int>(SortKey::Size));
+    waitSearch();
+    check(launcher.results()->startPath().isEmpty(),
+        u"panel sort selection: column sort clears stale startPath"_s);
+    check(panelList && panelList->property("currentIndex").toInt() == 0 && launcher.currentRow() == 0 && atTop(panelList),
+        u"panel sort selection: Size sort ignores stale startPath and selects row 0 at top (got %1)"_s
+            .arg(panelList ? panelList->property("currentIndex").toInt() : -99));
+
+    // 3. Gallery view: choosing a sort resets selection to 0 and scrolls to top.
+    launcher.setGallery(true);
+    settle(window);
+    QQuickItem* gallery = nullptr;
+    if (auto* page = window->property("panelPage").value<QObject*>())
+        gallery = page->property("view").value<QQuickItem*>();
+    if (gallery) {
+        gallery->setProperty("currentIndex", 12);
+        QMetaObject::invokeMethod(gallery, "positionViewAtIndex", Q_ARG(int, 12), Q_ARG(int, 1));
+        settle(window);
+    }
+    launcher.choosePanelSort(Launcher::NewestFirst);
+    waitSearch();
+    check(gallery && gallery->property("currentIndex").toInt() == 0 && launcher.currentRow() == 0 && atTop(gallery),
+        u"panel sort selection: gallery sort selects row 0 at top (got %1)"_s
+            .arg(gallery ? gallery->property("currentIndex").toInt() : -99));
+    launcher.setGallery(false);
+    settle(window);
+
+    // 4. Keyword mode in the panel: clicking a column sort selects row 0 instead
+    // of following the previously selected row to its new index.
+    const QString pluginDir = demo.profile.filePath(u"plugins/test.sortkeyword"_s);
+    QDir().mkpath(pluginDir);
+    QFile manifest(QDir(pluginDir).filePath(u"plugin.json"_s));
+    check(manifest.open(QIODevice::WriteOnly), u"panel sort selection: write isolated keyword plugin"_s);
+    manifest.write(R"({"manifest":1,"id":"test.sortkeyword","name":"Sort Keyword","version":"1.0.0","commands":[
+        {"id":"list","keyword":"sortkw","title":"Sort test","run":{"items":[
+            {"id":"a","title":"Small.txt","size":100,"open":{"path":"C:\\tmp\\Small.txt"}},
+            {"id":"b","title":"Mid.txt","size":500,"open":{"path":"C:\\tmp\\Mid.txt"}},
+            {"id":"c","title":"Big.txt","size":5000,"open":{"path":"C:\\tmp\\Big.txt"}},
+            {"id":"d","title":"Tiny.txt","size":50,"open":{"path":"C:\\tmp\\Tiny.txt"}}]}}]})");
+    manifest.close();
+    plugin::Host host({.userPluginDir = demo.profile.filePath(u"plugins"_s)});
+    host.catalog().scan();
+    host.setEnabled(u"test.sortkeyword"_s, true);
+    launcher.setPluginHost(&host);
+    launcher.choosePanelSort(Launcher::BestMatch);
+    launcher.setQuery(u"sortkw "_s);
+    waitSearch();
+    if (panelList) {
+        panelList->setProperty("currentIndex", 3); // Tiny.txt
+        settle(window);
+    }
+    launcher.sortBy(static_cast<int>(SortKey::Size));
+    settle(window);
+    check(launcher.results()->at(0) && launcher.results()->at(0)->name == u"Big.txt"_s,
+        u"panel sort selection: keyword mode sorts largest first"_s);
+    check(panelList && panelList->property("currentIndex").toInt() == 0 && launcher.currentRow() == 0,
+        u"panel sort selection: keyword mode column sort selects row 0 (got list=%1 launcher=%2)"_s
+            .arg(panelList ? panelList->property("currentIndex").toInt() : -99)
+            .arg(launcher.currentRow()));
+    launcher.setQuery({});
+    waitSearch();
+    launcher.setPluginHost(nullptr);
+
+    // 5. Compact box: changing sort clears a stale startPath so row 0 is selected.
+    launcher.setPanel(false);
+    settle(window);
+    launcher.setSort(Launcher::BestMatch);
+    launcher.setQuery(u"排序测试"_s);
+    waitSearch();
+    launcher.results()->setStartPath(middlePath);
+    launcher.setSort(Launcher::NewestFirst);
+    waitSearch();
+    QQuickItem* boxList = item(window->contentItem(), u"launcherResults"_s);
+    check(launcher.results()->startPath().isEmpty(),
+        u"panel sort selection: compact sort clears stale startPath"_s);
+    check(boxList && boxList->property("currentIndex").toInt() == 0 && launcher.currentRow() == 0,
+        u"panel sort selection: compact sort selects row 0 (got box=%1 launcher=%2)"_s
+            .arg(boxList ? boxList->property("currentIndex").toInt() : -99)
+            .arg(launcher.currentRow()));
+
+    window->hide();
+    return writeChecks(check, output, u"panel-sort-selection.json"_s);
 }
 
 }

@@ -90,6 +90,9 @@ public:
     bool full() const { return m_full; }
     int fixedTop() const { return m_top; }
     int fixedBottom() const { return m_bottom; }
+    // Stationary sides kept once in the output (top/bottom when sideways).
+    int activeFixedLeft() const;
+    int activeFixedRight() const;
     // The topmost frame's header + the content + the bottommost frame's
     // footer, Format_RGB32. Either end can grow from the initial viewport.
     QImage result() const;
@@ -138,6 +141,9 @@ private:
     bool bounced(const Analysis& end, const Analysis& now, int gone, bool top = false) const;
     int limitHeight() const;
     const uint32_t* resultRow(int y) const; // content coordinate, with the original uncovered header
+    std::vector<uint32_t> fixedColumnBackground(int leftFix, int rightFix) const;
+    void copyResultRow(int y, uint32_t* dst, int leftFix, int rightFix, const std::vector<uint32_t>& bg) const;
+    void updateFixedColumns(const Analysis& a, const Analysis& b, int dy, int zoneFrom, int zoneTo);
     QImage strip(QSize box) const; // preview() as stitched
 
     QSize m_size;
@@ -181,6 +187,17 @@ private:
     bool m_bandsKnown = false;
     std::array<char, 16> m_fixedCols {};
     bool m_fixedColsKnown = false;
+    // Pixel-exact edge-contiguous bands parallel to the scroll axis that never
+    // move (sidebars when scrolling vertically; fixed headers/footers above or
+    // below a horizontally scrolling table). Kept intact once from the start
+    // viewport and cleanly extended with their background so they never smear.
+    int m_fixedLeftPx = 0;
+    int m_fixedRightPx = 0;
+    int m_fixedLeftCap = -1;
+    int m_fixedRightCap = -1;
+    int m_fixedLeftTravel = 0;
+    int m_fixedRightTravel = 0;
+    bool m_fixedRightIgnoredMoved = false;
     int m_velocity = 0; // the last dy that moved
     int m_lost = 0; // frames lost in a row
     int m_frames = 0;

@@ -235,6 +235,29 @@ private slots:
         QCOMPARE(QJsonDocument::fromJson(files[u"summary.json"_s]).object().value(u"run"_s).toInt(), 2);
         QCOMPARE(QDir(log.folder()).entryList({u"*.zip"_s}, QDir::Files).size(), 1);
     }
+
+    // GitHub #858: update.log and setup.log go into the diagnostics bundle,
+    // bounded to 256 KB each, while installers/helpers beside them stay out.
+    void exportIncludesUpdateLogsBounded()
+    {
+        QTemporaryDir dir;
+        const QString data = dir.filePath(u"data"_s);
+        const QString updates = dir.filePath(u"Updates"_s);
+        diagnostics::Log log(data + u"/diagnostics"_s);
+        write(updates + u"/update.log"_s, QByteArray(300 * 1024, 'u') + "portable update tail");
+        write(updates + u"/setup.log"_s, "setup log line");
+        write(updates + u"/WinShunUpdate.exe"_s, "DO_NOT_PACK_BINARY");
+        const auto exported = diagnostics::exportArchive(log, data, {}, {}, updates);
+        QVERIFY2(exported.error.isEmpty(), qPrintable(exported.error));
+        const auto files = unpack(exported.path);
+        QVERIFY(files.contains(u"app/update.log"_s));
+        QCOMPARE(files[u"app/update.log"_s].size(), 256 * 1024);
+        QVERIFY(files[u"app/update.log"_s].endsWith("portable update tail"));
+        QCOMPARE(files[u"app/setup.log"_s], QByteArray("setup log line"));
+        QVERIFY(!files.contains(u"app/WinShunUpdate.exe"_s));
+        for (const auto& bytes : files)
+            QVERIFY(!bytes.contains("DO_NOT_PACK_BINARY"));
+    }
     // GitHub #203: what this copy runs with, as UIPI weighs it, for the
     // summary and the journal's "front-refused".
     void rightsSayWhatACopyRunsWith()
@@ -507,6 +530,28 @@ private slots:
         filter.check(u"a"_s, QtWarningMsg, start);
         QVERIFY(filter.check(u"never seen fatal"_s, QtFatalMsg, start + 8ms).write);
         QVERIFY(filter.check(u"never seen fatal 2"_s, QtFatalMsg, start + 9ms).write);
+    }
+
+    void writeWindowCountsBulkReadsInTheSameInterval()
+    {
+        using W = CpuBusyWatch::WriteWindow;
+        constexpr std::uint64_t mb = 1ULL << 20;
+        W window;
+        window.push(0, 0, 0, 0);
+        // Two pauses from feedback ef31662c. Most input came from the index service.
+        window.push(110'000, 1148 * mb, 98 * mb, 5'404'727'164ULL);
+        auto d = window.delta();
+        QVERIFY(!W::isWriteStorm(d.writeBytes, d.readBytes, 1024 * mb, 2048 * mb));
+        window.push(0, 0, 0, 0);
+        window.push(131'000, 1506 * mb, 55 * mb, 5'023'761'005ULL);
+        d = window.delta();
+        QVERIFY(!W::isWriteStorm(d.writeBytes, d.readBytes, 1024 * mb, 2048 * mb));
+
+        // Earlier progress must not excuse a later loop. Direct reads can appear in both counters.
+        window.push(731'000, 2530 * mb, 311 * mb, 5'023'761'005ULL + 256 * mb);
+        d = window.delta();
+        QCOMPARE(d.readBytes, 256 * mb);
+        QVERIFY(W::isWriteStorm(d.writeBytes, d.readBytes, 1024 * mb, 2048 * mb));
     }
 
     void writeWindowDetectsWriteAmplificationNotNormalIndexing()

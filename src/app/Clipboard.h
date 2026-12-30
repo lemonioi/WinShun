@@ -65,9 +65,13 @@ class Clipboard : public QObject {
     friend struct preview::PasteWriteProbe; // what a paste would write, the native clipboard untouched
     // The clipboard window is shown (App).
     Q_PROPERTY(bool active READ active NOTIFY activeChanged FINAL)
+    Q_PROPERTY(QVariantMap entryLetters READ entryLetters NOTIFY entryHotkeysChanged FINAL)
     // Shown over another program that keeps the focus: the keys come from
     // KeyRouter (App), the search field shows its caret without the focus.
     Q_PROPERTY(bool keysRouted READ keysRouted NOTIFY keysRoutedChanged FINAL)
+    Q_PROPERTY(QString syncStatus READ syncStatus NOTIFY syncStatusChanged FINAL)
+    Q_PROPERTY(int syncPending READ syncPending NOTIFY syncStatusChanged FINAL)
+    Q_PROPERTY(bool syncOnline READ syncOnline NOTIFY syncStatusChanged FINAL)
     // Pinned (the button in its header, issue #8): it stays up, on top of the
     // others, through pastes, clicks elsewhere and other programs coming to
     // the front, and takes no focus: a click on an entry pastes into the
@@ -158,7 +162,10 @@ class Clipboard : public QObject {
     Q_PROPERTY(QString holdKeys READ holdKeys NOTIFY holdChanged FINAL)
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY queryChanged FINAL)
     Q_PROPERTY(int category READ category WRITE setCategory NOTIFY categoryChanged FINAL)
-    // [{title, group (id, 0 for the kinds), size (entries in a group)}]
+    // Content-type filter ("all", "text", "links", "images", "files") orthogonal
+    // to the scope/group tabs (全部, 固定, custom groups).
+    Q_PROPERTY(QString typeFilter READ typeFilter WRITE setTypeFilter NOTIFY typeFilterChanged FINAL)
+    // [{title, group (id, 0 for 全部), size (entries in a group)}]
     Q_PROPERTY(QVariantList categories READ categories NOTIFY categoriesChanged FINAL)
     // A program being named in the search ("@", "@wx"; GitHub #598): the row
     // of categories gives way to the programs to choose from, sourceChoices:
@@ -223,6 +230,8 @@ public:
         RemoveHotkey, // 去掉快捷键
         Compare, // two texts in the user's own compare program (comparetool, GitHub #803)
         OnlySource, // 只看从这个程序复制的: the search names the entry's program ("@微信"; GitHub #598)
+        PasteTrimmed, PasteSpaces, PasteTabs, PasteJoined, PasteUpper, PasteLower,
+        SendSync,
         ShowTab = 500, // on a tab, + the hidden tab's place (hiddenTabKeys): back into the row
         MoveToGroup = 1000, // + the group's id
     };
@@ -315,6 +324,8 @@ public:
     void setQuery(const QString& query);
     int category() const { return m_category; }
     void setCategory(int category);
+    QString typeFilter() const;
+    Q_INVOKABLE void setTypeFilter(const QString& type);
     QVariantList categories() const;
     bool namingSource() const { return m_namingSource; }
     QVariantList sourceChoices() const { return m_sourceChoices; }
@@ -333,6 +344,11 @@ public:
     QString separatorName() const;
     bool canUndo() const { return !m_removed.empty() || m_removedGroup.has_value(); }
 
+    QString syncStatus() const { return m_syncStatus; }
+    bool syncOnline() const { return m_syncOnline; }
+    int syncPending() const { return m_syncPending; }
+    void setSyncStatus(const QString& status, bool online, int pending = 0);
+    Q_INVOKABLE void openSync() { emit syncRequested({}, {}); }
     bool pinned() const { return m_pinned; }
     void setPinned(bool pinned);
     // Inside close(): the pin it drops is not to be acted on (App takes no keys back for a window on its way out).
@@ -462,7 +478,9 @@ public:
     // up, as its row would paste; else straight into `target`, the program
     // in front, as pasteDirect.
     void pasteByHotkey(qint64 id, HWND target);
-    // The entries that have a shortcut of their own, [{id, hotkey}] in the
+    const QVariantMap& entryLetters() const { return m_entryLetters; }
+    Q_INVOKABLE void pasteLetter(const QString& letter);
+    // The entries that have a global shortcut, [{id, hotkey}] in the
     // history's order; entryHotkeysChanged when that changes.
     const std::vector<std::pair<qint64, QString>>& entryHotkeys() const { return m_entryHotkeys; }
     // 粘贴为纯文本's global hotkey (GitHub #408), as PureText: the text the
@@ -543,11 +561,13 @@ public:
     // formatted, group}.
     Q_INVOKABLE QVariantMap preview(int row) const;
 
-    // Context menus (ContextMenu.qml): of a row, of a category tab.
+    // Context menus (ContextMenu.qml): of a row, of a category tab, of the type filter.
     Q_INVOKABLE QVariantList menuItems(int row) const;
     Q_INVOKABLE QVariantList categoryMenuItems(int category) const;
+    Q_INVOKABLE QVariantList typeFilterMenuItems() const;
     Q_INVOKABLE void trigger(int row, int action);
     Q_INVOKABLE void triggerCategory(int category, int action);
+    Q_INVOKABLE void triggerTypeFilter(int action);
     Q_INVOKABLE QRectF screenArea(QPointF globalPos) const;
     Q_INVOKABLE void prepareMenuWindow(QWindow* menu) const;
 
@@ -571,6 +591,8 @@ signals:
     void browseStepRequested(); // own-window hotkey: next row, no paste on release
     void activeChanged();
     void keysRoutedChanged();
+    void syncStatusChanged();
+    void syncRequested(const QString& text, const QStringList& files);
     void pinnedChanged();
     void previewOpenChanged();
     void previewWidthChanged();
@@ -593,6 +615,7 @@ signals:
     void stateChanged();
     void queryChanged();
     void categoryChanged();
+    void typeFilterChanged();
     void openTabChosen(const QString& key); // 打开时显示这里 in a tab's menu: into the settings (App)
     void groupSearchRequested();
     void categoriesChanged();
@@ -647,8 +670,9 @@ private:
     std::vector<Category> categoryList() const;
     QString categoryTitle(const Category& category) const;
     std::optional<Category> categoryForKey(const QString& key) const;
-    // A tab as Settings::clipboardOpenTab names it: "all", "text", "links",
-    // "images", "files", "pinned", "group:<id>".
+    static QString typeKey(ClipFilter::Category kind);
+    static std::optional<ClipFilter::Category> typeForKey(QStringView key);
+    // A tab as Settings::clipboardOpenTab names it: "all", "pinned", "group:<id>".
     static QString tabKey(const Category& category);
     int tabIndex(const QString& key) const; // -1: no such tab (a group since removed)
     void hideTab(const QString& key);
@@ -656,7 +680,8 @@ private:
     QStringList hiddenTabKeys() const { return m_tabHidden; } // the built-in ones put away
     void saveTabs() const;
     bool categoryIsGroup() const; // the tab shown is a group's
-    void refresh();
+    void refresh(bool reset = false);
+    void syncEntryHotkeys(); // only when the history or its shortcuts change, not on every search/tab switch
     void refreshSourceChoices(const QString& query); // namingSource and sourceChoices, for these words
     bool sourceNamed(const QString& word) const; // the search names that program in full ("@微信")
     void refreshStatus();
@@ -666,7 +691,7 @@ private:
     void cancelOverwrittenPaste(DWORD current);
     void aimAtFrontProgram(); // pinned, clicked: the paste goes to the program in front now
     std::vector<const Clip*> targets(int row) const; // the row, or the picked ones it is one of
-    void pasteClips(const std::vector<const Clip*>& clips, bool other);
+    void pasteClips(const std::vector<const Clip*>& clips, bool other, Action action = Paste);
     void typeEntry(int row);
     void startTypeText(QString text, std::vector<qint64> touched); // paste(), once the rows are entries
     // A picture 贴到屏幕 and 编辑 take: an entry's own, or a file it names.
@@ -686,13 +711,14 @@ private:
     ClipWrite writeFor(
         const std::vector<const Clip*>& clips, bool plainText, QString* problem, HWND target = nullptr) const;
     void startPaste(ClipWrite write, Into into, std::vector<qint64> touched, QString done);
-    void encodeImage(const QImage& image, bool remember, bool screenshot, QByteArray project, bool toClipboard, std::uint64_t generation,
-        QString imageOrigin = {}, std::optional<QString> words = {}, bool quiet = false);
-    // copyImage's (and recordImage's), encoded
-    // `image`: the pixels `png` was made of, for the clipboard (none for the history alone).
-    void storeImage(const QByteArray& png, const QImage& image, const QByteArray& hash, QSize size, bool remember, bool screenshot,
-        const QByteArray& project, bool toClipboard, std::uint64_t generation, const QString& imageOrigin,
-        const std::optional<QString>& words, bool quiet, int retries = 0);
+    void beginWrite(); // dispatches m_write to m_watcher immediately
+    void encodeImage(const QImage& image, bool remember, bool screenshot, QByteArray project,
+        std::shared_ptr<DelayedClipboardPng> delayedPng, std::optional<QString> words = {});
+    void writeCopiedImage(const QImage& image, std::shared_ptr<DelayedClipboardPng> delayedPng, bool screenshot,
+        std::uint64_t generation, QString imageOrigin, bool quiet, int retries = 0);
+    // copyImage's (and recordImage's) history entry, encoded off the GUI thread.
+    void storeImage(const QByteArray& png, const QByteArray& hash, QSize size, bool screenshot,
+        const QByteArray& project, const std::optional<QString>& words);
     void onWritten(std::optional<DWORD> sequence);
     void reactivateTarget(); // m_pasteWindow, in front all along, if it reads the clipboard only as it comes
     void returnToField(QString text); // `text` typed into it; none: Esc
@@ -710,7 +736,7 @@ private:
     void saveAsFiles(int row, bool merged);
     static bool comparable(const std::vector<const Clip*>& clips); // two entries of words, none kept from view
     void compare(int row);
-    void sendLan(int row);
+    void sendSelection(int row, bool sync);
     void placeFile(); // showFile's, as things are now
 
     ClipStore* m_store;
@@ -721,12 +747,12 @@ private:
     struct FileHead {
         QString path;
         qint64 size = 0;
-        QDateTime modified;
+        qint64 modifiedMs = 0;
         bool ready = false;
         QString text; // none: not a text file, or nothing in it
         bool cut = false; // the file goes on
     };
-    const FileHead* fileHead(qint64 clip, const QFileInfo& file) const; // null: being read, asked again then
+    const FileHead* fileHead(qint64 clip, const QString& path, qint64 size, qint64 modifiedMs) const; // null: being read, asked again then
     mutable std::vector<FileHead> m_fileHeads;
     // A link's page for the preview (setLinkTitles): asked for once in a run
     // per entry as it is (by its text's hash: changed, it is another
@@ -760,6 +786,9 @@ private:
     bool m_dragging = false;
     bool m_saving = false; // saveAsFiles: from the menu until written
     bool m_sending = false; // preparing this selection, before choosing a device
+    QString m_syncStatus;
+    bool m_syncOnline = false;
+    int m_syncPending = 0;
     bool m_lanSendAvailable = false;
     bool m_lanSendUpdate = false;
     bool m_active = false;
@@ -812,9 +841,11 @@ private:
     QVariantList m_sourceChoices; // sourceChoices, as refresh() last made them
     int m_category = 0;
     QString m_categoryKey = QStringLiteral("all"); // the tab m_category shows, kept when tabs come and go
+    ClipFilter::Category m_typeFilter = ClipFilter::Category::All; // orthogonal content-type filter
     QStringList m_tabOrder; // every tab's key in the row's own order; the ones not listed come after
     QStringList m_tabHidden; // the built-in tabs put away (never "all")
     QString m_openTab = QStringLiteral("all");
+    QVariantMap m_entryLetters; // letter -> entry id, outside the system hotkey table
     std::vector<std::pair<qint64, QString>> m_entryHotkeys; // entryHotkeys(), as of the last refresh()
     QString m_lastTab; // the tab key it was left on (the database's lastTab), for 上次看的
     QString m_status;
@@ -847,6 +878,7 @@ private:
     // there for this paste: made to leave it and come back (paste::reactivate),
     // or back from the clipboard window that had it. Its keys wait longer (#432).
     bool m_reactivated = false;
+    bool m_holdWrites = false; // probes only (PasteWriteProbe): keep every write off the native clipboard
     const char* m_route = ""; // which way the paste went, for the journal (onWritten)
     QTimer m_keysTimer; // waits for the modifier keys to be let go
     QTimer m_focusTimer; // waits for the target to be in front

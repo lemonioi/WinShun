@@ -92,6 +92,7 @@ enum class HotkeySlot : std::size_t {
     PinCapture,
     PinGroup,
     CopyCapture,
+    PinHistory,
 };
 
 std::vector<std::pair<QString, const char*>> ownHotkeys(const CaptureOptions& o)
@@ -109,6 +110,7 @@ std::vector<std::pair<QString, const char*>> ownHotkeys(const CaptureOptions& o)
         {o.pinCaptureHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "截图并直接贴图")},
         {o.pinGroupHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "切换贴图分组")},
         {o.copyCaptureHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "截图并直接复制")},
+        {o.pinHistoryHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "打开历史贴图")},
     };
 }
 
@@ -152,7 +154,9 @@ QString CaptureOptions::normalizedHoverAnimation(const QString& text)
 QString CaptureOptions::normalizedPinSource(const QString& text)
 {
     const QString source = text.trimmed().toLower();
-    return source == u"no_text"_s || source == u"screenshots"_s ? source : u"all"_s;
+    if (source == u"screenshots"_s) // 0.99.20's screenshots-only choice now recalls closed pins
+        return u"pins"_s;
+    return source == u"no_text"_s || source == u"pins"_s ? source : u"all"_s;
 }
 
 // Words separated by commas (also the Chinese ones, semicolons, line breaks),
@@ -200,6 +204,7 @@ CaptureOptions CaptureOptions::load(const QString& file, std::chrono::millisecon
     const int bubbleSeconds = readOrDefault(s, u"Capture/OcrBubbleSeconds"_s, d.ocrBubbleSeconds);
     o.ocrBubbleSeconds = bubbleSeconds == 0 || bubbleSeconds == 2 || bubbleSeconds == 4 ? bubbleSeconds : d.ocrBubbleSeconds;
     o.ocrMergeLines = readOrDefault(s, u"Capture/OcrMergeLines"_s, d.ocrMergeLines);
+    o.ocrAutoCopy = readOrDefault(s, u"Capture/OcrAutoCopy"_s, d.ocrAutoCopy);
     o.line = readOrDefault(s, u"Capture/Line"_s, d.line);
     o.lineAuto = readOrDefault(s, u"Capture/LineAuto"_s, d.lineAuto);
     o.lineEdge = readOrDefault(s, u"Capture/LineEdge"_s, d.lineEdge);
@@ -233,6 +238,7 @@ CaptureOptions CaptureOptions::load(const QString& file, std::chrono::millisecon
     o.smartAllText = readOrDefault(s, u"Capture/SmartAllText"_s, d.smartAllText);
     o.smartWords = normalizedSmartWords(listOrText(s, u"Capture/SmartWords"_s, d.smartWords)).join(u',');
     o.cursor = readOrDefault(s, u"Capture/IncludeCursor"_s, d.cursor);
+    o.cornerRadius = std::clamp(readOrDefault(s, u"Capture/CornerRadius"_s, d.cornerRadius), 0, capture::kMaxCornerRadius);
     o.hdrFile = readOrDefault(s, u"Capture/HdrFile"_s, d.hdrFile);
     o.controlsUia = readOrDefault(s, u"Capture/ControlsUia"_s, d.controlsUia);
     o.windowsOnly = readOrDefault(s, u"Capture/WindowsOnly"_s, d.windowsOnly);
@@ -270,12 +276,14 @@ CaptureOptions CaptureOptions::load(const QString& file, std::chrono::millisecon
     o.pinCaptureHotkey = readOrDefault(s, u"Capture/PinCaptureHotkey"_s, d.pinCaptureHotkey).trimmed();
     o.copyCaptureHotkey = readOrDefault(s, u"Capture/CopyCaptureHotkey"_s, d.copyCaptureHotkey).trimmed();
     o.pinGroupHotkey = readOrDefault(s, u"Capture/PinGroupHotkey"_s, d.pinGroupHotkey).trimmed();
+    o.pinHistoryHotkey = readOrDefault(s, u"Capture/PinHistoryHotkey"_s, d.pinHistoryHotkey).trimmed();
     capture::PinGroupStore groups;
     groups.loadGroups(listOrText(s, u"Capture/PinGroups"_s, d.pinGroups));
     groups.setActiveStateToken(readOrDefault(s, u"Capture/ActivePinGroup"_s, d.activePinGroup));
     o.pinGroups = groups.serializeGroups();
     o.activePinGroup = groups.activeStateToken();
     o.saveFolder = readOrDefault(s, u"Capture/SaveFolder"_s, d.saveFolder).trimmed();
+    o.autoSave = readOrDefault(s, u"Capture/AutoSave"_s, d.autoSave);
     o.saveNameFormat = readOrDefault(s, u"Capture/SaveNameFormat"_s, d.saveNameFormat).trimmed().left(160);
     o.saveFormat = normalizedSaveFormat(readOrDefault(s, u"Capture/SaveFormat"_s, d.saveFormat));
     o.recordingFolder = readOrDefault(s, u"Capture/RecordingFolder"_s, d.recordingFolder).trimmed();
@@ -360,6 +368,7 @@ void CaptureOptions::writeTo(QSettings& s) const
     s.setValue(u"Capture/OcrPicture"_s, ocrPicture);
     s.setValue(u"Capture/OcrBubbleSeconds"_s, ocrBubbleSeconds);
     s.setValue(u"Capture/OcrMergeLines"_s, ocrMergeLines);
+    s.setValue(u"Capture/OcrAutoCopy"_s, ocrAutoCopy);
     s.setValue(u"Capture/Line"_s, line);
     s.setValue(u"Capture/LineAuto"_s, lineAuto);
     s.setValue(u"Capture/LineEdge"_s, lineEdge);
@@ -386,6 +395,7 @@ void CaptureOptions::writeTo(QSettings& s) const
     s.setValue(u"Capture/SmartAllText"_s, smartAllText);
     s.setValue(u"Capture/SmartWords"_s, smartWords);
     s.setValue(u"Capture/IncludeCursor"_s, cursor);
+    s.setValue(u"Capture/CornerRadius"_s, cornerRadius);
     s.setValue(u"Capture/HdrFile"_s, hdrFile);
     s.setValue(u"Capture/ControlsUia"_s, controlsUia);
     s.setValue(u"Capture/WindowsOnly"_s, windowsOnly);
@@ -416,9 +426,11 @@ void CaptureOptions::writeTo(QSettings& s) const
     s.setValue(u"Capture/PinCaptureHotkey"_s, pinCaptureHotkey);
     s.setValue(u"Capture/CopyCaptureHotkey"_s, copyCaptureHotkey);
     s.setValue(u"Capture/PinGroupHotkey"_s, pinGroupHotkey);
+    s.setValue(u"Capture/PinHistoryHotkey"_s, pinHistoryHotkey);
     s.setValue(u"Capture/PinGroups"_s, pinGroups);
     s.setValue(u"Capture/ActivePinGroup"_s, activePinGroup);
     s.setValue(u"Capture/SaveFolder"_s, saveFolder);
+    s.setValue(u"Capture/AutoSave"_s, autoSave);
     s.setValue(u"Capture/SaveNameFormat"_s, saveNameFormat);
     s.setValue(u"Capture/SaveFormat"_s, saveFormat);
     s.setValue(u"Capture/RecordingFolder"_s, recordingFolder);
@@ -586,8 +598,8 @@ void CaptureSettings::setCapturePinHistoryOrder(const QString& order)
 void CaptureSettings::setCapturePinSource(const QString& source)
 {
     const QString v = source.trimmed().toLower();
-    if (v == u"all" || v == u"no_text" || v == u"screenshots")
-        change(m_options.pinSource, v);
+    if (v == u"all" || v == u"no_text" || v == u"pins" || v == u"screenshots")
+        change(m_options.pinSource, v == u"screenshots" ? u"pins"_s : v);
 }
 
 void CaptureSettings::setProblems(const Problems& p)
@@ -615,7 +627,7 @@ void CaptureSettings::giveBackWinShiftS()
 {
     for (QString* key : {&m_options.hotkey, &m_options.pinsHotkey, &m_options.pinsRestoreHotkey, &m_options.lastPinHotkey,
              &m_options.presentHotkey, &m_options.ocrHotkey, &m_options.ocrTableHotkey, &m_options.translateHotkey,
-             &m_options.pinCaptureHotkey, &m_options.pinGroupHotkey, &m_options.copyCaptureHotkey}) {
+             &m_options.pinCaptureHotkey, &m_options.pinGroupHotkey, &m_options.copyCaptureHotkey, &m_options.pinHistoryHotkey}) {
         if (isWinShiftS(*key))
             key->clear();
     }
@@ -772,6 +784,11 @@ QString CaptureSettings::pinGroupHotkeyClash() const
 QString CaptureSettings::copyCaptureHotkeyClash() const
 {
     return clashBefore(ownHotkeys(m_options), static_cast<std::size_t>(HotkeySlot::CopyCapture));
+}
+
+QString CaptureSettings::pinHistoryHotkeyClash() const
+{
+    return clashBefore(ownHotkeys(m_options), static_cast<std::size_t>(HotkeySlot::PinHistory));
 }
 
 QVariantList CaptureSettings::capturePinGroups() const

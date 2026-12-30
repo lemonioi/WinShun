@@ -52,9 +52,17 @@ BROKEN = {
         {"src/app/A.cpp": "const auto p = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT, f);\nd2d->CreateDCRenderTarget(&p, &t);"},
         {"src/app/A.cpp": "const auto p = D2D1::RenderTargetProperties();\nd2d->CreateDCRenderTarget(&p, &t);"},
     ],
+    "cross-screen-window-size": [
+        {"src/app/A.cpp": "popup->setScreen(screen);\n    popup->resize(size);\n    popup->setPosition(at);"},
+    ],
+    "begin-move-is-checked": [
+        {"src/app/A.cpp": "void f() {\n    beginMoveRows(QModelIndex(), 0, 0, QModelIndex(), 2);\n    endMoveRows();\n}"},
+        {"src/app/A.cpp": "void f() { model->beginMoveColumns(QModelIndex(), 0, 0, QModelIndex(), 2); }"},
+    ],
 }
 
 FINE = {
+    "cross-screen-window-size": {"src/app/A.cpp": "popup->setScreen(screen); popup->setGeometry(rect);\nother->setPosition(at);"},
     "no-plans-or-archives": {"docs/pitfalls/a.md": "", "docs/releasing.md": "", "src/planner/Plan.cpp": ""},
     "links-resolve": {"AGENTS.md": "[a](docs/b.md#乱码与编码) `[x](y)` [w](https://a.b/c)", "docs/b.md": "## 乱码与编码"},
     "code-names-existing-documents": {"tests/a.cpp": 'const auto p = u"docs/a/b.md"_s; // Arke: docs/integration.md'},
@@ -74,6 +82,7 @@ FINE = {
                                                "src/app/B.cpp": "d2d->CreateHwndRenderTarget(D2D1::RenderTargetProperties(), w, &t);"},
     "theme-names-exist": {"src/app/qml/Theme.qml": "QtObject {\n  property list<real> sizes: []\n  function tok(name: string, fallback: var): var {}\n}",
                           "src/app/qml/A.qml": "Item {\n  width: Theme.tok(\"checkSize\", 18) + Theme.sizes[0]\n  // Theme.gone\n}"},
+    "begin-move-is-checked": {"src/app/A.cpp": "void f() {\n    if (beginMoveRows(QModelIndex(), 0, 0, QModelIndex(), 2)) endMoveRows();\n    const bool ok = model->beginMoveColumns(QModelIndex(), 0, 0, QModelIndex(), 2);\n}"},
 }
 
 

@@ -16,6 +16,7 @@
 #include "DiagnosticLog.h"
 #include "AppCatalog.h"
 #include "History.h"
+#include "Host.h"
 #include "IndexService.h"
 #include "Launcher.h"
 #include "Placement.h"
@@ -88,7 +89,11 @@ namespace ws::preview {
 struct PasteWriteProbe {
     // Keeps every write for takeWrite() or written(). Left to its 10 ms timer,
     // it reached the real clipboard while a check was still settling.
-    static void hold(Clipboard& clipboard) { clipboard.m_keysTimer.setInterval(std::chrono::hours(1)); }
+    static void hold(Clipboard& clipboard)
+    {
+        clipboard.m_holdWrites = true;
+        clipboard.m_keysTimer.setInterval(std::chrono::hours(1));
+    }
     static ClipWrite takeWrite(Clipboard& clipboard)
     {
         clipboard.m_keysTimer.stop();
@@ -368,8 +373,15 @@ bool checkClipboardInteractions(QQmlEngine* engine, const QDir& output, Clipboar
     if (!store.open(QDateTime::currentMSecsSinceEpoch())) { check(false, "temporary history could not open"); return false; }
     // Missing files stop before the native clipboard writer. The double
     // click still runs the production paste handler, safely on this fixture.
-    store.add(ClipCapture {.kind = ClipKind::Files,
-        .text = QDir::toNativeSeparators(temporary.filePath(u"不存在的演示文件.txt"_s))}, QDateTime::currentMSecsSinceEpoch());
+    if (mode == ClipboardCheck::Sync) {
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        store.add(ClipCapture {.kind = ClipKind::Text, .text = u"周五前确认印刷数量和装订方式"_s}, now - 180000);
+        store.add(ClipCapture {.kind = ClipKind::Text, .text = u"https://example.org/design"_s}, now - 120000);
+        store.add(ClipCapture {.kind = ClipKind::Text, .text = u"设计评审 · 周四下午三点 · 会议室 A"_s}, now - 60000);
+    } else {
+        store.add(ClipCapture {.kind = ClipKind::Files,
+            .text = QDir::toNativeSeparators(temporary.filePath(u"不存在的演示文件.txt"_s))}, QDateTime::currentMSecsSinceEpoch());
+    }
     ClipboardWatcher watcher({}, {});
     Clipboard clipboard(&store, &watcher);
     clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
@@ -400,6 +412,47 @@ bool checkClipboardInteractions(QQmlEngine* engine, const QDir& output, Clipboar
     check(logo && logo->isVisible() && logo->property("status").toInt() == 1
             && logo->property("source").toUrl() == QUrl(u"qrc:/branding/logo.svg"_s),
         "clipboard search must load the shared program logo");
+    if (mode == ClipboardCheck::Sync) {
+        auto* button = visualNamed(window->contentItem(), u"clipboardSyncButton"_s);
+        auto* groups = visualNamed(window->contentItem(), u"clipboardGroupButton"_s);
+        check(button && groups && button->isVisible() && groups->x() + groups->width() <= button->x(),
+            "sync button missing or overlapped");
+        int requests = 0;
+        QString selected;
+        const auto connection = QObject::connect(&clipboard, &Clipboard::syncRequested, &clipboard,
+            [&](const QString& text, const QStringList&) { ++requests; selected = text; });
+        if (button)
+            QMetaObject::invokeMethod(button, "clicked");
+        check(requests == 1 && selected.isEmpty(), "setup must not share anything");
+        const auto sample = u"项目资料 · 第二版"_s;
+        store.add(ClipCapture {.kind = ClipKind::Text, .text = sample, .source = u"Win顺 · Laptop"_s},
+            QDateTime::currentMSecsSinceEpoch() + 1);
+        clipboard.historyChanged();
+        clipboard.trigger(0, Clipboard::SendSync);
+        check(requests == 1, "offline history must stay local");
+        auto* badge = visualNamed(window->contentItem(), u"clipboardSyncPending"_s);
+        check(badge && !badge->isVisible(), "empty inbox must have no badge");
+        const auto report = plugin::Host::reportFrom({{u"text"_s, u"1 online · 12 pending"_s}, {u"badge"_s, 12}});
+        check(report && report->badge == 12, "plugin inbox count lost in host");
+        if (report)
+            clipboard.setSyncStatus(report->text, true, report->badge);
+        settle(window);
+        check(badge && badge->isVisible() && badge->width() > badge->height(), "two-digit inbox count missing");
+        check(button && button->property("accent").toBool() && button->property("tip").toString().contains(u"1 online"),
+            "online status missing");
+        clipboard.trigger(0, Clipboard::SendSync);
+        check(requests == 2 && selected == sample, "wrong history selection");
+        QObject::disconnect(connection);
+        check(saveGrab(window, output.filePath(u"clipboard-sync.png"_s)), "sync button did not render");
+        window->resize(760, window->height());
+        settle(window);
+        check(saveGrab(window, output.filePath(u"clipboard-wide.png"_s)), "wide clipboard did not render");
+        clipboard.setSyncStatus(u"1 online"_s, true);
+        check(badge && !badge->isVisible(), "clearing inbox must hide its badge");
+        check(!watcher.running(), "must not watch the native clipboard");
+        window->hide();
+        return ok;
+    }
     if (logo && searchField) {
         for (const bool searchAtBottom : {false, true}) {
             clipboard.setLayoutOptions(true, searchAtBottom);
@@ -662,6 +715,8 @@ bool checkClipboardInteractions(QQmlEngine* engine, const QDir& output, Clipboar
             check(shortTitle && shortTitle->isVisible() && shortTitle->property("lineCount").toInt() == 1,
                 "simple: short words stay one line");
             check(pictureTitle && !pictureTitle->isVisible(), "simple: a picture must show without its name");
+            check(!rowPart(0, u"clipboardRowFormula"_s) && !rowPart(2, u"clipboardRowFormula"_s),
+                "ordinary text and picture rows should not create a formula renderer");
             check(saveGrab(window, output.filePath(u"clipboard-simple.png"_s)), "the simple look did not render");
             clipboard.setRowOptions(u"select"_s, u"small"_s, SystemTheme::uiSize());
             settle(window);
@@ -771,10 +826,55 @@ bool checkClipboardInteractions(QQmlEngine* engine, const QDir& output, Clipboar
             settle(window, 3);
             check(page->property("previewOpen").toBool() && saveGrab(window, output.filePath(u"clipboard-formula-preview.png"_s)),
                 "the formula's preview did not render");
+            // Simulate a background completion first on the neighbouring
+            // entry, then on the entry the preview actually shows.
+            const auto revision = [&] { return page->property("previewRevision").toInt(); };
+            const int before = revision();
+            clipboard.items()->pictureRead(clipboard.items()->idAt(1));
+            check(revision() == before, "an unrelated row rebuilt the open preview");
+            clipboard.items()->pictureRead(clipboard.items()->idAt(0));
+            check(revision() == before + 1, "the open preview missed a change to its own row");
             QMetaObject::invokeMethod(page, "togglePreview", Q_ARG(QVariant, QVariant(0)));
             std::vector<qint64> gone {id, longId};
             store.remove(gone);
             clipboard.historyChanged();
+            QMetaObject::invokeMethod(page, "focusSearch");
+            settle(window);
+        }
+        // A screenshot recorded by Win顺 itself (GitHub #862): sourcePath uses
+        // native separators so Windows returns WinShun.exe's own icon rather
+        // than falling back to the generic blank .exe icon.
+        {
+            QImage shot(320, 180, QImage::Format_RGB32);
+            shot.fill(QColor(0x22, 0x55, 0x99));
+            const qint64 beforeId = store.clips().empty() ? 0 : store.clips().front().id;
+            clipboard.recordImage(shot, {}, true, u"截图中的文字"_s);
+            qint64 shotId = 0;
+            for (int wait = 0; wait < 80; ++wait) {
+                if (!store.clips().empty() && store.clips().front().id != beforeId) {
+                    shotId = store.clips().front().id;
+                    if (!store.imagePending(shotId))
+                        break;
+                }
+                pump(50);
+            }
+            const Clip* recorded = shotId > 0 ? store.clip(shotId) : nullptr;
+            const QString expectedExe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+            check(recorded && recorded->screenshot && recorded->sourcePath == expectedExe && !recorded->sourcePath.contains(u'/'),
+                "a recorded Win顺 screenshot must store native separators in sourcePath");
+            const QVariantMap shotPreview = clipboard.preview(0);
+            check(shotPreview.value(u"sourceIcon"_s).toString().startsWith(u"image://fileicon/file/"_s),
+                "a recorded Win顺 screenshot must ask for WinShun.exe's own icon");
+            QMetaObject::invokeMethod(page, "togglePreview", Q_ARG(QVariant, QVariant(0)));
+            settle(window, 6);
+            check(page->property("previewOpen").toBool()
+                    && saveGrab(window, output.filePath(u"clipboard-screenshot-preview.png"_s)),
+                "the screenshot preview did not render");
+            QMetaObject::invokeMethod(page, "togglePreview", Q_ARG(QVariant, QVariant(0)));
+            if (shotId > 0) {
+                store.remove(std::array {shotId});
+                clipboard.historyChanged();
+            }
             QMetaObject::invokeMethod(page, "focusSearch");
             settle(window);
         }
@@ -818,11 +918,21 @@ bool checkClipboardInteractions(QQmlEngine* engine, const QDir& output, Clipboar
             check(saveGrab(window, output.filePath(u"clipboard-open-tab.png"_s)), "the clipboard opened on a group did not render");
 
             clipboard.setOpenTab(u"last"_s);
-            clipboard.setCategory(1); // 文本
+            clipboard.setCategory(1); // 固定
             reopen();
             store.flush();
-            check(clipboard.category() == 1 && store.value(u"lastTab"_s) == u"text",
+            check(clipboard.category() == 1 && store.value(u"lastTab"_s) == u"pinned",
                 "上次看的 must open on the tab it was left on, and keep it for the next run");
+
+            // Legacy type openTab ("links") migrates to 全部 + typeFilter("links").
+            clipboard.setOpenTab(u"links"_s);
+            reopen();
+            check(clipboard.category() == 0 && clipboard.typeFilter() == u"links"_s,
+                "legacy type openTab must open 全部 with that type filter active");
+            clipboard.setOpenTab(u"all"_s);
+            reopen();
+            check(clipboard.category() == 0 && clipboard.typeFilter() == u"all"_s,
+                "opening on 全部 must reset the type filter");
 
             QString told;
             const auto connection = QObject::connect(&clipboard, &Clipboard::openTabChosen, [&](const QString& key) { told = key; });
@@ -869,6 +979,11 @@ bool checkClipboardInteractions(QQmlEngine* engine, const QDir& output, Clipboar
         say(u"clipboard search logo: shared SVG loaded; spacing, focus and both header positions checked"_s);
     } else {
         check(false, "clipboard search logo and field must be present");
+    }
+    if (mode == ClipboardCheck::Rows) {
+        check(!watcher.running(), "row probe must not capture the native clipboard");
+        window->hide();
+        return ok;
     }
     if (mode == ClipboardCheck::Sizing) {
         const bool passed = checkClipboardSizing(window, clipboard, placement, store, page, output);
@@ -941,11 +1056,13 @@ bool checkClipboardInteractions(QQmlEngine* engine, const QDir& output, Clipboar
         }
     }
     {
-        // The tabs' row: a tab dragged over another changes places, a built-in
-        // one put away from its menu and shown again from another's, 全部
-        // staying first and not offered to be hidden (Clipboard::moveTab,
+        // The tabs' row now holds 全部, 固定 and custom groups (content types live
+        // in the orthogonal filter button): a tab dragged over another changes
+        // places, 固定 can be hidden and shown again from another tab's menu,
+        // and 全部 stays first and cannot be hidden (Clipboard::moveTab,
         // hideTab, restoreTab; kept in the state's "tabs").
         const qint64 made = clipboard.addGroup(u"演示分组"_s);
+        const qint64 second = clipboard.addGroup(u"第二分组"_s);
         clipboard.handleShown();
         settle(window);
         const auto titles = [&] {
@@ -955,29 +1072,29 @@ bool checkClipboardInteractions(QQmlEngine* engine, const QDir& output, Clipboar
             return names;
         };
         QStringList tabsRow = titles();
-        const int textAt = int(tabsRow.indexOf(u"文本"_s));
-        const int linksAt = int(tabsRow.indexOf(u"链接"_s));
-        check(made > 0 && textAt > 0 && linksAt == textAt + 1
-                && tabsRow.first() == u"全部"_s && tabsRow.last() == u"演示分组"_s,
-            "the tabs must come out as 全部 first, 文本 then 链接, a new group last");
-        clipboard.moveTab(textAt, linksAt);
+        const int pinnedAt = int(tabsRow.indexOf(u"固定"_s));
+        const int demoAt = int(tabsRow.indexOf(u"演示分组"_s));
+        check(made > 0 && second > 0 && pinnedAt == 1 && demoAt == 2
+                && tabsRow.first() == u"全部"_s && tabsRow.last() == u"第二分组"_s,
+            "the tabs must come out as 全部 first, 固定 then custom groups");
+        clipboard.moveTab(pinnedAt, demoAt);
         settle(window);
         tabsRow = titles();
-        check(tabsRow.indexOf(u"文本"_s) == textAt + 1 && tabsRow.indexOf(u"链接"_s) == textAt,
+        check(tabsRow.indexOf(u"固定"_s) == 2 && tabsRow.indexOf(u"演示分组"_s) == 1,
             "a dragged tab did not change places");
-        check(tabsRow.first() == u"全部"_s && tabsRow.last() == u"演示分组"_s,
+        check(tabsRow.first() == u"全部"_s && tabsRow.last() == u"第二分组"_s,
             "moving a tab disturbed the ends of the row");
-        // Held with the mouse and taken back over 链接, as the user does it
-        // (ClipTabs' drag: ChipTabs' slotAt, dragTo, endDrag).
+        // Held with the mouse and taken back over 演示分组, as the user does it
+        // (ClipTabs' drag: slotAt, dragTo, endDrag).
         const auto tabChip = [&](int i) { return visualNamed(window->contentItem(), u"clipTab%1"_s.arg(i)); };
-        QQuickItem* textChip = tabChip(2);
-        QQuickItem* linksChip = tabChip(1);
-        check(textChip && linksChip, "the tab chips are not there to drag");
-        if (textChip && linksChip) {
-            const QPointF start = textChip->mapToScene(QPointF(textChip->width() / 2, textChip->height() / 2));
-            const QPointF end = linksChip->mapToScene(QPointF(linksChip->width() / 2 - 6, linksChip->height() / 2));
-            const qreal linksLeft = linksChip->mapToScene(QPointF(0, 0)).x();
-            const qreal textRight = textChip->mapToScene(QPointF(textChip->width(), 0)).x();
+        QQuickItem* pinnedChip = tabChip(2);
+        QQuickItem* demoChip = tabChip(1);
+        check(pinnedChip && demoChip, "the tab chips are not there to drag");
+        if (pinnedChip && demoChip) {
+            const QPointF start = pinnedChip->mapToScene(QPointF(pinnedChip->width() / 2, pinnedChip->height() / 2));
+            const QPointF end = demoChip->mapToScene(QPointF(demoChip->width() / 2 - 6, demoChip->height() / 2));
+            const qreal demoLeft = demoChip->mapToScene(QPointF(0, 0)).x();
+            const qreal pinnedRight = pinnedChip->mapToScene(QPointF(pinnedChip->width(), 0)).x();
             systemMouse(window, QEvent::MouseButtonPress, start);
             for (int step = 1; step <= 8; ++step) {
                 systemMouse(window, QEvent::MouseMove, start + (end - start) * step / 8.0);
@@ -988,13 +1105,13 @@ bool checkClipboardInteractions(QQmlEngine* engine, const QDir& output, Clipboar
             // left empty (ClipTabs' ghost).
             auto* ghost = visualNamed(window->contentItem(), u"clipTabGhost"_s);
             check(ghost && ghost->isVisible(), "the dragged tab is not in hand");
-            check(textChip->opacity() == 0, "the dragged tab's own chip must not show while it is in hand");
+            check(pinnedChip->opacity() == 0, "the dragged tab's own chip must not show while it is in hand");
             // The tab it is dragged before makes way: it stands where the
             // one in hand was, the gap left for it as wide as that one.
             pump(200); // the tabs' 120 ms
-            const qreal made = linksChip->mapToScene(QPointF(0, 0)).x() - linksLeft;
-            check(std::abs(linksChip->mapToScene(QPointF(linksChip->width(), 0)).x() - textRight) <= 1
-                    && made >= textChip->width(),
+            const qreal gapMade = demoChip->mapToScene(QPointF(0, 0)).x() - demoLeft;
+            check(std::abs(demoChip->mapToScene(QPointF(demoChip->width(), 0)).x() - pinnedRight) <= 1
+                    && gapMade >= pinnedChip->width(),
                 "the tab dragged over did not make way for the one in hand");
             if (ghost) {
                 const QPointF inHand = ghost->mapToScene(QPointF(ghost->width() / 2, ghost->height() / 2));
@@ -1018,9 +1135,9 @@ bool checkClipboardInteractions(QQmlEngine* engine, const QDir& output, Clipboar
                     "the tab slid to another place than the one it was put in");
             }
             tabsRow = titles();
-            check(tabsRow.indexOf(u"文本"_s) == 1 && tabsRow.indexOf(u"链接"_s) == 2,
+            check(tabsRow.indexOf(u"固定"_s) == 1 && tabsRow.indexOf(u"演示分组"_s) == 2,
                 "a tab dragged with the mouse did not change places");
-            check(tabsRow.first() == u"全部"_s && tabsRow.last() == u"演示分组"_s,
+            check(tabsRow.first() == u"全部"_s && tabsRow.last() == u"第二分组"_s,
                 "a mouse drag disturbed the ends of the row");
         }
         const auto hasAction = [&](const QVariantList& menu, int from, int to = -1) {
@@ -1031,12 +1148,11 @@ bool checkClipboardInteractions(QQmlEngine* engine, const QDir& output, Clipboar
             }
             return false;
         };
-        const int imageAt = int(tabsRow.indexOf(u"图片"_s));
-        check(imageAt > 0 && hasAction(clipboard.categoryMenuItems(imageAt), Clipboard::HideTab),
-            "a built-in tab's menu must offer 隐藏");
+        const int hideIdx = int(tabsRow.indexOf(u"固定"_s));
+        check(hideIdx > 0 && hasAction(clipboard.categoryMenuItems(hideIdx), Clipboard::HideTab),
+            "固定's menu must offer 隐藏");
         check(!hasAction(clipboard.categoryMenuItems(0), Clipboard::HideTab),
             "全部 must not be offered to be hidden");
-        // Through the tab's own menu, as a right click opens it and a click picks the entry.
         const auto openTabMenu = [&](int category) -> QQuickWindow* {
             const QPointF at(200, 60);
             if (!QMetaObject::invokeMethod(page, "openCategoryMenu", Q_ARG(QVariant, QVariant(category)),
@@ -1048,40 +1164,37 @@ bool checkClipboardInteractions(QQmlEngine* engine, const QDir& output, Clipboar
             return menu;
         };
         // The tab the window opens on, put away: it opens on 全部 again.
-        clipboard.setOpenTab(u"images"_s);
-        if (auto* menu = openTabMenu(imageAt)) {
+        clipboard.setOpenTab(u"pinned"_s);
+        if (auto* menu = openTabMenu(hideIdx)) {
             check(saveGrab(menu, output.filePath(u"clipboard-tab-hide-menu.png"_s)), "the tab's menu did not render");
-            QMetaObject::invokeMethod(menu, "triggered", Q_ARG(int, imageAt), Q_ARG(int, Clipboard::HideTab));
+            QMetaObject::invokeMethod(menu, "triggered", Q_ARG(int, hideIdx), Q_ARG(int, Clipboard::HideTab));
             QMetaObject::invokeMethod(menu, "dismiss");
             settle(window);
         } else {
-            check(false, "a built-in tab's menu did not open");
+            check(false, "固定's menu did not open");
         }
         tabsRow = titles();
-        check(!tabsRow.contains(u"图片"_s), "a hidden tab must leave the row");
-        const int filesAt = int(tabsRow.indexOf(u"文件"_s));
-        check(filesAt > 0 && hasAction(clipboard.categoryMenuItems(filesAt), Clipboard::ShowTab,
-                Clipboard::ShowTab + 16),
-            "another tab's menu must offer the put-away tab back");
-        const QVariantList groupMenu = clipboard.categoryMenuItems(int(tabsRow.indexOf(u"演示分组"_s)));
+        check(!tabsRow.contains(u"固定"_s), "a hidden tab must leave the row");
+        const int groupIdx = int(tabsRow.indexOf(u"演示分组"_s));
+        const QVariantList groupMenu = clipboard.categoryMenuItems(groupIdx);
         check(hasAction(groupMenu, Clipboard::ShowTab, Clipboard::ShowTab + 16) && hasAction(groupMenu, Clipboard::RemoveGroup),
             "a group's menu must offer the put-away tab back too, after its own entries");
         check(clipboard.openTab() == u"all"_s, "the tab the window opens on was put away: it must open on 全部");
-        if (auto* menu = openTabMenu(filesAt)) {
+        if (auto* menu = openTabMenu(groupIdx)) {
             check(saveGrab(menu, output.filePath(u"clipboard-tab-show-menu.png"_s)), "the menu with 显示 did not render");
-            QMetaObject::invokeMethod(menu, "triggered", Q_ARG(int, filesAt), Q_ARG(int, Clipboard::ShowTab));
+            QMetaObject::invokeMethod(menu, "triggered", Q_ARG(int, groupIdx), Q_ARG(int, Clipboard::ShowTab));
             QMetaObject::invokeMethod(menu, "dismiss");
             settle(window);
         } else {
             check(false, "the menu offering the put-away tab back did not open");
         }
         tabsRow = titles();
-        check(tabsRow.indexOf(u"图片"_s) > 0 && tabsRow.indexOf(u"图片"_s) < tabsRow.indexOf(u"演示分组"_s),
+        check(tabsRow.indexOf(u"固定"_s) > 0 && tabsRow.indexOf(u"固定"_s) < tabsRow.indexOf(u"演示分组"_s),
             "a shown tab must come back to its place in the row");
         check(!hasAction(clipboard.categoryMenuItems(int(tabsRow.indexOf(u"演示分组"_s))), Clipboard::HideTab),
             "a group's menu must not offer 隐藏 (删除分组 takes it away)");
         check(saveGrab(window, output.filePath(u"clipboard-tabs.png"_s)), "the reworked tab row did not render");
-        clipboard.moveTab(int(titles().indexOf(u"文本"_s)), int(titles().indexOf(u"链接"_s)));
+        store.removeGroup(second);
         store.removeGroup(made);
         clipboard.historyChanged();
     }
@@ -1112,6 +1225,7 @@ bool checkClipboardHoldPick(QQmlEngine* engine, const QDir& output)
     Clipboard clipboard(&store, &watcher);
     PasteWriteProbe::hold(clipboard);
     clipboard.setNumberKeys(u"ctrl"_s);
+    clipboard.setListWidth(360);
     clipboard.setRowOptions(u"paste"_s, u"standard"_s, SystemTheme::uiSize()); // 单击粘贴: a click pastes, unless held
     clipboard.setActive(true);
     clipboard.handleShown();
@@ -1245,7 +1359,7 @@ bool checkClipboardHoldPick(QQmlEngine* engine, const QDir& output)
     QObject::connect(&clipboard, &Clipboard::dismissRequested, &clipboard, [&dismissed] { ++dismissed; });
     QObject::connect(&clipboard, &Clipboard::keysReleased, &clipboard, [&released] { ++released; });
     check(click(1, {}) && pasting() && dismissed == 0, "set to copy, a click did not write the row, or went before it was written");
-    check(PasteWriteProbe::written(clipboard) == words[1] && dismissed == 1 && clipboard.statusText() == u"已复制"_s,
+    check(PasteWriteProbe::written(clipboard) == words[1] && dismissed == 1 && clipboard.statusText() == Clipboard::tr("已复制"),
         "set to copy, the window did not go once the clicked row was on the clipboard");
     check(click(2, Qt::ControlModifier) && !pasting() && clipboard.items()->selectedCount() == 1,
         "set to copy, Ctrl+click copied instead of picking the row");
@@ -1259,6 +1373,110 @@ bool checkClipboardHoldPick(QQmlEngine* engine, const QDir& output)
     check(saveGrab(window, output.filePath(u"clipboard-click-copy.png"_s)), "the window did not render");
     clipboard.setPinned(false);
 
+    // A fixed letter follows the entry even when its group isn't on screen.
+    const qint64 phone = clipboard.items()->idAt(2);
+    const auto group = store.addGroup(u"报表"_s);
+    store.setGroup(std::span(&phone, 1), group);
+    store.setHotkey(phone, u"P"_s);
+    const QString column = u" Ab\r\n\r\n中\nc\rD\r\n"_s;
+    const qint64 sheet = store.add(ClipCapture {.kind = ClipKind::Text, .text = column, .html = "table"}, now + 1);
+    clipboard.historyChanged();
+    clipboard.handleShown();
+    settle(window);
+    check(clipboard.entryHotkeys().empty(), "a panel letter would be registered globally");
+    key(Qt::Key_P, {});
+    check(taken() == words[2], "P did not paste its entry");
+    if (auto* field = visualNamed(window->contentItem(), u"clipboardSearchField"_s)) {
+        const QPointF at = field->mapToScene({6, field->height() / 2});
+        QMouseEvent press(QEvent::MouseButtonPress, at, window->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, {});
+        QMouseEvent release(QEvent::MouseButtonRelease, at, window->mapToGlobal(at), Qt::LeftButton, {}, {});
+        QCoreApplication::sendEvent(window, &press);
+        QCoreApplication::sendEvent(window, &release);
+        QKeyEvent type(QEvent::KeyPress, Qt::Key_P, Qt::NoModifier, u"p"_s);
+        QCoreApplication::sendEvent(window, &type);
+        check(!pasting() && clipboard.query() == u"p", "a click in the search field did not reserve P for typing");
+    } else {
+        check(false, "search field missing");
+    }
+    clipboard.handleShown();
+    clipboard.setQuery(u"Ab"_s);
+    key(Qt::Key_P, {});
+    check(!pasting(), "P pasted while searching");
+    clipboard.setQuery({});
+    clipboard.handleShown();
+    settle(window);
+    key(Qt::Key_P, Qt::ShiftModifier);
+    check(!pasting(), "Shift+P pasted P");
+    QKeyEvent repeat(QEvent::KeyPress, Qt::Key_P, Qt::NoModifier, u"p"_s, true);
+    QCoreApplication::sendEvent(window, &repeat);
+    check(!pasting() && clipboard.query().isEmpty(), "a repeated P pasted or typed again");
+    const auto placeholderFits = [&] {
+        auto* hint = visualNamed(window->contentItem(), u"clipboardSearchPlaceholder"_s);
+        return hint && hint->isVisible() && !hint->property("text").toString().isEmpty() && !hint->property("truncated").toBool();
+    };
+    check(placeholderFits(), "search hint cut off at minimum width");
+    check(saveGrab(window, output.filePath(u"clipboard-letter.png"_s)), "entry badge missing");
+    clipboard.setKeysRouted(true);
+    settle(window);
+    check(placeholderFits(), "routed search hint cut off at minimum width");
+    check(saveGrab(window, output.filePath(u"clipboard-routed.png"_s)), "routed search hint missing");
+    clipboard.setKeysRouted(false);
+    store.setHotkey(phone, {});
+    clipboard.historyChanged();
+    key(Qt::Key_P, {});
+    check(!pasting(), "P pasted after clearing its binding");
+
+    clipboard.setQuery(u"Ab"_s);
+    settle(window);
+    check(clipboard.items()->idAt(0) == sheet, "column missing");
+    const QVariantList menu = clipboard.menuItems(0);
+    QVariantList choices;
+    int index = 0;
+    for (const auto& item : menu) {
+        choices = item.toMap().value(u"choices"_s).toList();
+        if (!choices.isEmpty())
+            break;
+        ++index;
+    }
+    check(choices.size() == 7, "special paste choices missing");
+    if (choices.size() == 7) {
+        clipboard.contextMenuKeyPressed();
+        settle(window);
+        auto* popup = qobject_cast<QQuickWindow*>(page->property("contextMenu").value<QObject*>());
+        check(popup && popup->isVisible(), "context menu missing");
+        if (popup) {
+            check(saveGrab(popup, output.filePath(u"paste-menu.png"_s)), "cannot render paste menu");
+            for (int i = 0; i < index; ++i)
+                key(Qt::Key_Down, {});
+            key(Qt::Key_Right, {});
+            check(saveGrab(popup, output.filePath(u"paste-choices.png"_s)), "cannot render paste choices");
+            key(Qt::Key_Escape, {});
+            check(popup->isVisible() && !pasting(), "Esc failed to go back without pasting");
+            key(Qt::Key_Return, {});
+            key(Qt::Key_Return, {});
+            check(taken() == column.trimmed(), "Enter did not paste trimmed text");
+        }
+        const QStringList expected {column.trimmed(), u" Ab  中 c D"_s, u" Ab\t\t中\tc\tD"_s,
+            u" Ab中cD"_s, column.toUpper(), column.toLower()};
+        for (int i = 0; i < expected.size(); ++i) {
+            clipboard.trigger(0, choices[i + 1].toMap().value(u"action"_s).toInt());
+            const auto write = PasteWriteProbe::takeWrite(clipboard);
+            check(write.text == expected[i] && write.html.isEmpty() && write.id == sheet, "wrong special paste");
+        }
+        clipboard.paste(0, false);
+        check(taken() == column && store.payload(sheet).html == "table", "special paste changed the original");
+        clipboard.setQuery({});
+        clipboard.toggleSelected(1);
+        clipboard.toggleSelected(0);
+        clipboard.trigger(0, Clipboard::PasteUpper);
+        check(taken() == words[0] + u"\r\n" + column.toUpper(), "special paste lost selection order");
+        clipboard.clearSelection();
+        store.add(ClipCapture {.kind = ClipKind::Text, .text = u"  \t "_s}, now + 2);
+        clipboard.historyChanged();
+        clipboard.trigger(0, Clipboard::PasteTrimmed);
+        check(!pasting() && clipboard.statusText() == Clipboard::tr("处理后没有可粘贴的文字"),
+            "empty result tried to overwrite the clipboard");
+    }
     check(!watcher.running(), "fixture must never start the native clipboard writer");
     window->hide();
     say(u"clipboard hold pick: held, Ctrl+3 / a click / Ctrl+click pick rows and letting go pastes them, Ctrl+3 also with the number keys Alt's or off; Ctrl+2 unheld pastes at once; set to copy, a click copies and the window goes (pinned: stays); native clipboard untouched"_s);
@@ -1341,10 +1559,17 @@ bool checkClipboardClear(QQmlEngine* engine, const QDir& output)
     // A message has the line to itself ("已恢复 3 条"): the key is back with the count.
     check(clipboard.flashing() && !key->isVisible(), "the key stands beside a message");
 
-    // GitHub #682: Ctrl+A says what it left out, and takes it pressed again.
+    // Ctrl+A in 全部 selects only entries in no group, never escalating to
+    // pinned or grouped entries (even when held or pressed twice).
     clipboard.handleShown(); // the list afresh: no message over the line
     settle(window);
-    const auto press = [&](int code, Qt::KeyboardModifiers modifiers) {
+    const auto press = [&](int code, Qt::KeyboardModifiers modifiers, bool autoRepeat = false) {
+        if (autoRepeat) {
+            QKeyEvent event(QEvent::KeyPress, code, modifiers, {}, true);
+            QCoreApplication::sendEvent(window, &event);
+            settle(window);
+            return;
+        }
         for (const QEvent::Type type : {QEvent::KeyPress, QEvent::KeyRelease}) {
             QKeyEvent event(type, code, modifiers);
             QCoreApplication::sendEvent(window, &event);
@@ -1367,23 +1592,310 @@ bool checkClipboardClear(QQmlEngine* engine, const QDir& output)
     };
     press(Qt::Key_A, Qt::ControlModifier);
     check(clipboard.items()->selectedCount() == 3 && clipboard.items()->keptLeft() == 2, "Ctrl+A did not take the three in no group");
-    QQuickItem* const said = line(footer, u"Ctrl+A"_s);
-    check(said && whole(said) && !said->property("truncated").toBool(), "the footer does not say, whole, that Ctrl+A again takes the rest");
-    check(saveGrab(window, output.filePath(u"clipboard-select-kept.png"_s)), "the window did not render the picked line");
+    // Holding Ctrl+A or pressing it again in 全部 must never pull pinned/grouped entries in.
+    press(Qt::Key_A, Qt::ControlModifier, true);
+    check(clipboard.items()->selectedCount() == 3 && clipboard.items()->keptLeft() == 2,
+        "held Ctrl+A auto-repeated into selecting pinned and grouped entries");
     press(Qt::Key_A, Qt::ControlModifier);
-    check(clipboard.items()->selectedCount() == 5 && !line(footer, u"Ctrl+A"_s), "Ctrl+A again did not take all five");
+    check(clipboard.items()->selectedCount() == 3 && clipboard.items()->keptLeft() == 2,
+        "a second Ctrl+A in 全部 must still keep pinned and grouped entries out");
+    QQuickItem* const said = line(footer, QString::number(clipboard.items()->keptLeft()));
+    check(said && whole(said) && !said->property("truncated").toBool(),
+        "the footer does not say, whole, that pinned and grouped entries are kept");
+    check(saveGrab(window, output.filePath(u"clipboard-select-kept.png"_s)), "the window did not render the picked line");
+    // Holding Delete after removing the selection must not cascade into the
+    // remaining pinned/grouped entries or overwrite the batch undo buffer.
     press(Qt::Key_Delete, Qt::NoModifier);
-    check(store.clips().empty(), "Delete did not take all five");
+    press(Qt::Key_Delete, Qt::NoModifier, true);
+    check(left() == (QList<qint64> {ClipStore::kPinned, group}),
+        "Delete or held Delete took pinned or grouped entries");
+    // With only pinned/grouped entries left in 全部, Ctrl+A selects none and explains why.
+    press(Qt::Key_A, Qt::ControlModifier);
+    check(clipboard.items()->selectedCount() == 0 && clipboard.flashing()
+            && clipboard.statusText() == Clipboard::tr("固定和分组里的内容不会被全选，可切到对应分组操作"),
+        "Ctrl+A in 全部 with only kept entries must select none and explain");
     clipboard.undo();
-    // All of them in groups, as a history imported from Ditto is: the first Ctrl+A.
-    std::vector<qint64> all;
-    for (const Clip& c : store.clips())
-        all.push_back(c.id);
-    store.setGroup(all, group);
-    clipboard.handleShown();
+    settle(window);
+    check(store.clips().size() == 5 && clipboard.clearable() == 3,
+        "Ctrl+Z did not restore the three ungrouped entries");
+    // Inside a group's tab, Ctrl+A selects that group's entries.
+    clipboard.setCategory(2); // 常用
     settle(window);
     press(Qt::Key_A, Qt::ControlModifier);
-    check(clipboard.items()->selectedCount() == 5, "a history all in a group: Ctrl+A picked nothing");
+    check(clipboard.items()->selectedCount() == 1, "Ctrl+A inside a group tab did not select its entries");
+    // #903: a type is a one-click filter when the tabs leave enough room.
+    // With less room, the same selection belongs to the compact menu.
+    clipboard.handleShown();
+    settle(window);
+    const int savedWidth = window->width();
+    window->resize(760, window->height());
+    settle(window);
+    auto* filterBtn = visualNamed(window->contentItem(), u"clipTypeFilterButton"_s);
+    const auto clickType = [&](const QString& type) {
+        auto* item = visualNamed(window->contentItem(), u"clipType-"_s + type);
+        if (!item || !item->isVisible()) {
+            check(false, "missing direct type choice in a wide clipboard");
+            return;
+        }
+        const QPointF at = item->mapToScene(item->boundingRect().center());
+        systemMouse(window, QEvent::MouseButtonPress, at);
+        systemMouse(window, QEvent::MouseButtonRelease, at);
+        settle(window);
+    };
+    check(filterBtn && !filterBtn->isVisible(), "wide clipboard still shows the type menu");
+    for (const QString& type : {u"text"_s, u"images"_s, u"files"_s}) {
+        clickType(type);
+        check(clipboard.typeFilter() == type && clipboard.category() == 0, "direct type choice changed scope or did not filter");
+    }
+    clickType(u"files"_s);
+    check(clipboard.typeFilter() == u"all"_s, "clicking a selected type again did not clear it");
+    const qint64 linkInGroup = store.add(ClipCapture {.kind = ClipKind::Link, .text = u"https://example.org/work"_s, .source = u"记事本"_s}, now + 10);
+    store.setGroup(std::array {linkInGroup}, group);
+    clipboard.historyChanged();
+    clipboard.setCategory(2); // 常用 (has 1 text + 1 link)
+    settle(window);
+    check(clipboard.items()->count() == 2, "group tab did not list both its text and link");
+    clickType(u"links"_s);
+    check(clipboard.items()->count() == 1 && clipboard.items()->idAt(0) == linkInGroup,
+        "orthogonal type filter did not narrow the active group tab to links");
+    check(saveGrab(window, output.filePath(u"clipboard-type-filter.png"_s)), "active type filter chip did not render");
+    // Narrowest window (360 px): active type filter chip and keptLeft footer must fit without overlap or truncation.
+    window->resize(window->minimumWidth(), window->height());
+    settle(window);
+    check(filterBtn && filterBtn->isVisible() && clipboard.typeFilter() == u"links"_s && clipboard.category() == 2,
+        "narrow clipboard lost the active type or group");
+    const auto* view = visualNamed(window->contentItem(), u"clipTabsView"_s);
+    const auto* selected = visualNamed(window->contentItem(), u"clipTab2"_s);
+    const QRectF bounds = view && selected ? selected->mapRectToItem(view, selected->boundingRect()) : QRectF();
+    check(view && !bounds.isEmpty() && bounds.left() >= -1 && bounds.right() <= view->width() + 1,
+        "shrinking the clipboard scrolled the selected group out of sight");
+    check(saveGrab(window, output.filePath(u"clipboard-narrow-filter.png"_s)), "narrow window with type filter did not render");
+    window->resize(savedWidth, window->height());
+    settle(window);
+    check(saveGrab(window, output.filePath(u"clipboard-default-filter.png"_s)), "default window with type filter did not render");
+    window->resize(window->minimumWidth(), window->height());
+    clipboard.setCategory(0);
+    clipboard.setTypeFilter(u"all"_s);
+    settle(window);
+    press(Qt::Key_A, Qt::ControlModifier);
+    QQuickItem* const narrowSaid = line(footer, QString::number(clipboard.items()->keptLeft()));
+    check(narrowSaid && whole(narrowSaid) && !narrowSaid->property("truncated").toBool(),
+        "narrowest window truncated the kept-entries selection footer");
+    check(saveGrab(window, output.filePath(u"clipboard-narrow-kept.png"_s)), "narrow window selection footer did not render");
+    clipboard.clearSelection();
+    clipboard.setCategory(2);
+    clipboard.setTypeFilter(u"links"_s);
+    settle(window);
+    if (filterBtn) {
+        const QPointF at = filterBtn->mapToScene(QPointF(filterBtn->width() / 2, filterBtn->height() / 2));
+        for (const auto& [type, buttons] : {std::pair {QEvent::MouseButtonPress, Qt::MouseButtons(Qt::RightButton)},
+                 {QEvent::MouseButtonRelease, Qt::MouseButtons()}}) {
+            QMouseEvent event(type, at, window->mapToGlobal(at), Qt::RightButton, buttons, {});
+            QCoreApplication::sendEvent(window, &event);
+        }
+        settle(window);
+    }
+    check(clipboard.typeFilter() == u"all"_s && clipboard.items()->count() == 2,
+        "right-clicking the active type filter chip did not clear it");
+    if (filterBtn && filterBtn->isVisible()) {
+        const QPointF at = filterBtn->mapToScene(filterBtn->boundingRect().center());
+        systemMouse(window, QEvent::MouseButtonPress, at);
+        systemMouse(window, QEvent::MouseButtonRelease, at);
+        settle(window);
+        auto* page = visualNamed(window->contentItem(), u"clipboardPage"_s);
+        check(page && page->property("menuOpen").toBool() && page->property("menuTypeFilter").toBool(),
+            "compact type control did not open its menu");
+        if (page)
+            QMetaObject::invokeMethod(page, "closeContextMenu");
+    }
+    window->resize(savedWidth, window->height());
+    store.remove(std::array {linkInGroup});
+    clipboard.historyChanged();
+
+    // Dragging entries onto tabs: move a single entry to a custom group, a
+    // multi-selection to 固定, drag out of a group onto 全部, ignore no-op
+    // targets, drop onto + to create a new group, and cancel cleanly inside
+    // the list without starting an external drag.
+    {
+        clipboard.handleShown();
+        clipboard.setCategory(0);
+        clipboard.setTypeFilter(u"all"_s);
+        clipboard.clearSelection();
+        settle(window);
+
+        const auto rowItem = [&](int i) { return visualNamed(window->contentItem(), u"clipboardRow-%1"_s.arg(i)); };
+        const auto tabItem = [&](int i) { return visualNamed(window->contentItem(), u"clipTab%1"_s.arg(i)); };
+        QQuickItem* addTab = visualNamed(window->contentItem(), u"clipTabAdd"_s);
+        QQuickItem* tabsBar = visualNamed(window->contentItem(), u"clipTabs"_s);
+        QQuickItem* ghost = visualNamed(window->contentItem(), u"clipEntryDragGhost"_s);
+        check(addTab && tabsBar && ghost, "entry drag UI items are missing");
+
+        const auto dragPoint = [&](QQuickItem* from, QQuickItem* to, const QPointF& offset = QPointF(),
+                                   const QString& grabAs = {}, bool* sawDropTarget = nullptr, QString* ghostText = nullptr) {
+            const QPointF start = from->mapToScene(QPointF(from->width() * 0.4, from->height() / 2));
+            const QPointF end = to->mapToScene(QPointF(to->width() / 2, to->height() / 2)) + offset;
+            systemMouse(window, QEvent::MouseButtonPress, start);
+            for (int step = 1; step <= 8; ++step) {
+                systemMouse(window, QEvent::MouseMove, start + (end - start) * step / 8.0);
+                QCoreApplication::processEvents();
+            }
+            settle(window, 2);
+            if (sawDropTarget)
+                *sawDropTarget = tabsBar && (tabsBar->property("entryDropTab").toInt() >= 0 || tabsBar->property("entryDropNew").toBool());
+            if (ghostText && ghost)
+                *ghostText = ghost->property("labelText").toString();
+            if (!grabAs.isEmpty())
+                check(saveGrab(window, output.filePath(grabAs)), "entry drag screenshot did not render");
+            systemMouse(window, QEvent::MouseButtonRelease, end);
+            settle(window, 2);
+        };
+
+        // 1. Single ungrouped entry dragged onto 常用 (tab 2).
+        const qint64 firstId = clipboard.items()->idAt(0);
+        QQuickItem* firstRow = rowItem(0);
+        QQuickItem* groupTab = tabItem(2);
+        check(firstRow && groupTab && store.clip(firstId)->group == 0, "fixture row 0 must be ungrouped for drag test");
+        if (firstRow && groupTab) {
+            bool targeted = false;
+            QString badge;
+            dragPoint(firstRow, groupTab, QPointF(), u"clipboard-entry-drag-group.png"_s, &targeted, &badge);
+            check(targeted && badge.contains(u"常用"_s), "dragging onto 常用 did not highlight target or label");
+            check(store.clip(firstId)->group == group, "dropping row onto 常用 did not move it into that group");
+            check(ghost && !ghost->isVisible(), "drag ghost stayed visible after drop");
+        }
+
+        // 2. Same ungrouped entry dragged onto 全部 (tab 0) must not highlight or flash.
+        clipboard.handleShown();
+        settle(window);
+        QQuickItem* ungroupedRow = rowItem(1); // still ungrouped
+        QQuickItem* allTab = tabItem(0);
+        const qint64 ungroupedId = clipboard.items()->idAt(1);
+        check(ungroupedRow && allTab && store.clip(ungroupedId)->group == 0, "fixture row 1 must be ungrouped");
+        if (ungroupedRow && allTab) {
+            bool targeted = true;
+            dragPoint(ungroupedRow, allTab, QPointF(), {}, &targeted);
+            check(!targeted && !clipboard.flashing() && store.clip(ungroupedId)->group == 0,
+                "dropping an ungrouped entry onto 全部 must be a silent no-op");
+        }
+
+        // 3. Narrowest window (360 px): drag ghost stays inside bounds and never overlaps/overflows.
+        const int wideBefore = window->width();
+        window->resize(window->minimumWidth(), window->height());
+        settle(window);
+        QQuickItem* narrowRow = rowItem(1);
+        QQuickItem* narrowPinned = tabItem(1);
+        if (narrowRow && narrowPinned) {
+            const QPointF start = narrowRow->mapToScene(QPointF(narrowRow->width() * 0.4, narrowRow->height() / 2));
+            const QPointF end = narrowPinned->mapToScene(QPointF(narrowPinned->width() / 2, narrowPinned->height() / 2));
+            systemMouse(window, QEvent::MouseButtonPress, start);
+            for (int step = 1; step <= 6; ++step) {
+                systemMouse(window, QEvent::MouseMove, start + (end - start) * step / 6.0);
+                QCoreApplication::processEvents();
+            }
+            settle(window, 2);
+            const QRectF gRect = ghost->mapRectToScene(QRectF(0, 0, ghost->width(), ghost->height()));
+            check(ghost->isVisible() && gRect.left() >= 0 && gRect.right() <= window->width()
+                    && gRect.top() >= 0 && gRect.bottom() <= window->height(),
+                "drag ghost overflowed the narrowest window");
+            check(saveGrab(window, output.filePath(u"clipboard-narrow-entry-drag.png"_s)),
+                "narrow window entry drag did not render");
+            // Cancel with Escape before release: entry stays untouched.
+            press(Qt::Key_Escape, Qt::NoModifier);
+            systemMouse(window, QEvent::MouseButtonRelease, end);
+            settle(window, 2);
+            check(!ghost->isVisible() && store.clip(ungroupedId)->group == 0,
+                "Escape during entry drag did not cancel cleanly");
+        }
+        window->resize(wideBefore, window->height());
+        settle(window);
+
+        // 4. Multi-select (2 ungrouped entries) dragged onto 固定 (tab 1).
+        const qint64 secondId = clipboard.items()->idAt(1);
+        const qint64 thirdId = clipboard.items()->idAt(2);
+        clipboard.toggleSelected(1);
+        clipboard.toggleSelected(2);
+        settle(window);
+        QQuickItem* pickRow = rowItem(1);
+        QQuickItem* pinTab = tabItem(1);
+        if (pickRow && pinTab) {
+            bool targeted = false;
+            QString badge;
+            dragPoint(pickRow, pinTab, QPointF(), u"clipboard-entry-drag-multi.png"_s, &targeted, &badge);
+            check(targeted && badge.contains(u"2"_s), "multi-entry drag ghost did not show selection count");
+            check(store.clip(secondId)->group == ClipStore::kPinned && store.clip(thirdId)->group == ClipStore::kPinned,
+                "dropping a multi-selection onto 固定 did not pin all selected entries");
+        }
+        clipboard.clearSelection();
+
+        // 5. Inside 常用 tab: drag an entry onto 全部 to leave its group, and
+        // verify dragging onto 常用 itself is rejected.
+        clipboard.setCategory(2); // 常用
+        settle(window);
+        QQuickItem* groupedRow = rowItem(0);
+        QQuickItem* selfTab = tabItem(2);
+        const qint64 movedBackId = clipboard.items()->idAt(0);
+        if (groupedRow && selfTab) {
+            bool selfTargeted = true;
+            dragPoint(groupedRow, selfTab, QPointF(), {}, &selfTargeted);
+            check(!selfTargeted && store.clip(movedBackId)->group == group,
+                "dragging an entry onto its current group tab must not target it");
+        }
+        groupedRow = rowItem(0);
+        allTab = tabItem(0);
+        if (groupedRow && allTab) {
+            bool targeted = false;
+            QString badge;
+            dragPoint(groupedRow, allTab, QPointF(), u"clipboard-entry-drag-leave.png"_s, &targeted, &badge);
+            check(targeted && badge == QCoreApplication::translate("ClipboardPage", "移出分组"),
+                "dragging grouped entry onto 全部 did not show leave-group action");
+            check(store.clip(movedBackId)->group == 0, "dropping grouped entry onto 全部 did not remove it from its group");
+        }
+
+        // 6. Dragging onto + opens group naming and moves the entry into the new group on Enter.
+        clipboard.setCategory(0);
+        settle(window);
+        QQuickItem* newRow = rowItem(0);
+        addTab = visualNamed(window->contentItem(), u"clipTabAdd"_s);
+        const qint64 forNewGroupId = clipboard.items()->idAt(0);
+        if (newRow && addTab) {
+            bool targeted = false;
+            dragPoint(newRow, addTab, QPointF(), {}, &targeted);
+            check(targeted && tabsBar->property("naming").toBool(),
+                "dropping entry onto + did not start naming a new group");
+            QMetaObject::invokeMethod(tabsBar, "nameCommitted", Q_ARG(QString, u"拖拽新建"_s));
+            settle(window);
+            const qint64 createdGroup = store.clip(forNewGroupId)->group;
+            check(createdGroup > ClipStore::kPinned && store.group(createdGroup)->name == u"拖拽新建"_s,
+                "committing name after dropping onto + did not move entry into the new group");
+            // Restore fixture state cleanly for subsequent checks.
+            store.setGroup(std::array {firstId, secondId, thirdId, forNewGroupId}, 0);
+            store.removeGroup(createdGroup);
+            clipboard.historyChanged();
+            settle(window);
+        }
+
+        // 7. Short in-list drag released over the list cancels without moving or dragging out.
+        QQuickItem* stayRow = rowItem(0);
+        const qint64 stayId = clipboard.items()->idAt(0);
+        if (stayRow) {
+            bool targeted = true;
+            dragPoint(stayRow, stayRow, QPointF(24, 18), {}, &targeted);
+            check(!targeted && !clipboard.dragging() && store.clip(stayId)->group == 0,
+                "releasing a short drag inside the list must cancel silently");
+        }
+    }
+
+    // Same width, different group count: the group tabs take precedence.
+    clipboard.setCategory(0);
+    const qint64 extraGroup = store.addGroup(u"常用的工作资料和项目链接"_s);
+    clipboard.historyChanged();
+    settle(window);
+    check(filterBtn && filterBtn->isVisible(), "long group tabs did not collapse the type choices");
+    store.removeGroup(extraGroup);
+    store.removeGroup(group);
+    clipboard.historyChanged();
+    settle(window);
+    check(saveGrab(window, output.filePath(u"clipboard-types.png"_s)), "clipboard without custom groups did not render");
 
     // Dragged, while it opens elsewhere next time: a key in the footer keeps it there.
     clipboard.handleShown();

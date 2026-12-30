@@ -1,6 +1,7 @@
 #include "ExplorerSelection.h"
 
 #include "ComCallLimit.h"
+#include "FileDialog.h"
 #include "FileManagers.h"
 #include "FolderViewHit.h"
 #include "JumpTargets.h"
@@ -91,6 +92,14 @@ std::wstring nameOf(IShellItem* item, SIGDN kind)
     return name;
 }
 
+ComPtr<IShellItemArray> selectedItems(IFolderView2* view)
+{
+    ComPtr<IShellItemArray> selected;
+    if (FAILED(view->Items(SVGIO_SELECTION, IID_PPV_ARGS(&selected))))
+        return nullptr;
+    return selected;
+}
+
 } // namespace
 
 // The count first, then Items, not GetSelection: the same thing in Windows' own
@@ -100,18 +109,21 @@ std::wstring nameOf(IShellItem* item, SIGDN kind)
 ComPtr<IShellItemArray> selectionOf(IFolderView2* view)
 {
     int count = 0;
-    ComPtr<IShellItemArray> selected;
-    if (FAILED(view->ItemCount(SVGIO_SELECTION, &count)) || count <= 0
-        || FAILED(view->Items(SVGIO_SELECTION, IID_PPV_ARGS(&selected))))
+    if (FAILED(view->ItemCount(SVGIO_SELECTION, &count)) || count <= 0)
         return nullptr;
-    return selected;
+    return selectedItems(view);
 }
 
 ComPtr<IShellItem> chosenIn(IFolderView2* view)
 {
+    // A desktop organizer can leave Explorer's focus and selection state
+    // on an older icon (#898). Only a multi-selection needs a tie-breaker.
+    int count = 0;
+    if (FAILED(view->ItemCount(SVGIO_SELECTION, &count)) || count <= 0)
+        return nullptr;
     ComPtr<IShellItem> item;
     int focused = -1;
-    if (SUCCEEDED(view->GetFocusedItem(&focused)) && focused >= 0) {
+    if (count > 1 && SUCCEEDED(view->GetFocusedItem(&focused)) && focused >= 0) {
         PITEMID_CHILD child = nullptr;
         if (SUCCEEDED(view->Item(focused, &child)) && child) {
             DWORD state = 0;
@@ -121,7 +133,7 @@ ComPtr<IShellItem> chosenIn(IFolderView2* view)
         }
     }
     if (!item) {
-        if (const ComPtr<IShellItemArray> selected = selectionOf(view))
+        if (const ComPtr<IShellItemArray> selected = selectedItems(view))
             selected->GetItemAt(0, &item);
     }
     return item;
@@ -191,6 +203,7 @@ struct Reader::Found {
     QSet<QString> opusSelected;
     QString opusShown;
     Item arkeItem; // ... as it was read, while it stays the one
+    filedialog::SelectionReader dialog; // standard Open/Save dialog's Shell view (#845)
 };
 
 Reader::Reader() : m_found(std::make_unique<Found>()) {}
@@ -199,7 +212,12 @@ Reader::~Reader() = default;
 
 void Reader::clear()
 {
-    *m_found = {};
+    m_found->tab = nullptr;
+    m_found->browser.Reset();
+    m_found->opusSelected.clear();
+    m_found->opusShown.clear();
+    m_found->arkeItem = {};
+    m_found->dialog.clear();
 }
 
 std::optional<Item> Reader::readOpus(HWND view)
@@ -255,15 +273,37 @@ std::optional<Item> Reader::readArke(HWND window)
     return m_found->arkeItem;
 }
 
+std::optional<Item> Reader::readDialog(HWND dialog, HWND view)
+{
+    const std::optional<filedialog::SelectedItem> selected = m_found->dialog.read(dialog, view);
+    m_unanswered = m_found->dialog.unanswered();
+    if (!selected)
+        return std::nullopt;
+    return Item {
+        .path = selected->path,
+        .name = selected->name,
+        .folder = selected->folder,
+        .singleColumn = selected->singleColumn,
+    };
+}
+
 std::optional<Item> Reader::read(HWND tab)
 {
     if (tab && folderview::isOpusFileDisplay(::GetAncestor(tab, GA_ROOT), tab))
         return readOpus(tab);
     if (tab && filemanager::kindOf(tab) == filemanager::Kind::Arke)
         return readArke(tab);
+    if (tab && folderview::inShellView(tab)) {
+        if (const HWND root = ::GetAncestor(tab, GA_ROOT); folderview::isShellFileDialog(root))
+            return readDialog(root, tab);
+    }
     const ComCallLimit limit(kAnswerLimit);
-    if (!m_found->browser || m_found->tab != tab)
-        *m_found = {tab, browserOf(tab, limit), {}, {}};
+    if (!m_found->browser || m_found->tab != tab) {
+        m_found->tab = tab;
+        m_found->browser = browserOf(tab, limit);
+        m_found->opusSelected.clear();
+        m_found->opusShown.clear();
+    }
     ComPtr<IShellView> shellView;
     ComPtr<IFolderView2> view;
     if (!m_found->browser || FAILED(m_found->browser->QueryActiveShellView(&shellView)) || !shellView

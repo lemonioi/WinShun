@@ -32,12 +32,15 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <format>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
 #include <thread>
+#include <unordered_map>
 
 using winshun::Item;
 using winshun::Items;
@@ -119,6 +122,7 @@ public:
     {
         stopDictionaryWorker();
         stopWorker();
+        stopCommandRuns();
         stopJob();
         stopTest();
     }
@@ -142,20 +146,47 @@ protected:
         const tr::Settings s = serviceFor(tr::settingsFrom(settings()), q);
         if (auto early = gate(q, s, chinese()))
             return *early;
-        Outcome outcome = once(q, s, chinese(), q.source == "command" ? kCommandBudgetMs : kBudgetMs, links());
+        Outcome outcome = once(q, s, chinese(), q.source == "command" ? kCommandBudgetMs : kBudgetMs, links(), m_canceled);
         addDictionaryRow(outcome, q, s, chinese(), dictionaryOptions(settings()));
         return outcome.items;
     }
 
     void queryAsync(const winshun::Query& q, std::function<void(Json)> reply) override
     {
-        stopWorker();
-        m_queryId = q.queryId;
-        m_canceled = false;
         const Json settingsSnapshot = settings();
         const tr::Settings snapshot = tr::settingsFrom(settingsSnapshot);
         const bool zh = chinese();
         const bool settingsLinks = links();
+        const wsplugin::dict::Options dictionary = dictionaryOptions(settingsSnapshot);
+
+        // Command calls (screenshot translation batches/per-block fallback, gestures,
+        // MCP, ws) run independently and concurrently: a new command must never
+        // cancel another in-flight command or the launcher's interactive query.
+        if (q.source == "command" && q.command != "dict" && q.command != "dictol") {
+            reapFinishedCommands();
+            auto run = std::make_shared<CommandRun>();
+            run->queryId = q.queryId;
+            {
+                const std::lock_guard lock(m_commandMutex);
+                m_commandRuns.push_back(run);
+            }
+            run->thread = std::thread([this, run, q, snapshot, zh, settingsLinks, dictionary, reply = std::move(reply)] {
+                Json answer;
+                try {
+                    answer = respondCommand(q, serviceFor(snapshot, q), zh, settingsLinks, dictionary, run->canceled);
+                } catch (const std::exception&) {
+                    answer = itemsAnswer({{tr::failedRow(zh ? "无法完成请求" : "Could not complete the request", zh)}});
+                }
+                if (!run->canceled)
+                    reply(std::move(answer));
+                run->finished = true;
+            });
+            return;
+        }
+
+        stopWorker();
+        m_queryId = q.queryId;
+        m_canceled = false;
         if (q.command == "dictol") {
             m_worker = std::thread([this, q, zh, reply = std::move(reply)] {
                 const Items items = wsplugin::dict::lookupOnline(q, zh, &m_canceled);
@@ -165,12 +196,11 @@ protected:
             return;
         }
         if (q.command == "dict") {
-            const wsplugin::dict::Options options = dictionaryOptions(settingsSnapshot);
             const std::string root = dataDir();
             const bool english = wsplugin::dict::englishQuery(q.text);
-            if (options.autoOnline && english) {
-                m_worker = std::thread([this, q, zh, options, root, reply = std::move(reply)] {
-                    const Items local = withDownload(wsplugin::dict::lookup(q, root, zh, options), zh);
+            if (dictionary.autoOnline && english) {
+                m_worker = std::thread([this, q, zh, dictionary, root, reply = std::move(reply)] {
+                    const Items local = withDownload(wsplugin::dict::lookup(q, root, zh, dictionary), zh);
                     if (m_canceled)
                         return;
                     if (downloading(local)) { // nothing online every second meanwhile
@@ -181,14 +211,13 @@ protected:
                     online.text = wsplugin::dict::onlineTerm(q);
                     const Items remote = wsplugin::dict::lookupOnline(online, zh, &m_canceled);
                     if (!m_canceled)
-                        reply(itemsAnswer(Outcome {wsplugin::dict::withOnline(local, remote, options.rowsPerSource), false}));
+                        reply(itemsAnswer(Outcome {wsplugin::dict::withOnline(local, remote, dictionary.rowsPerSource), false}));
                 });
                 return;
             }
-            reply(dictionaryAnswer(withDownload(wsplugin::dict::lookup(q, root, zh, options), zh)));
+            reply(dictionaryAnswer(withDownload(wsplugin::dict::lookup(q, root, zh, dictionary), zh)));
             return;
         }
-        const wsplugin::dict::Options dictionary = dictionaryOptions(settingsSnapshot);
         m_worker = std::thread([this, q, snapshot, zh, settingsLinks, dictionary, reply = std::move(reply)] {
             Json answer;
             try {
@@ -206,6 +235,11 @@ protected:
             m_canceled = true;
             wakeWaiter();
         }
+        const std::lock_guard lock(m_commandMutex);
+        for (const auto& run : m_commandRuns) {
+            if (run->queryId == queryId)
+                run->canceled = true;
+        }
     }
 
     void initialized() override
@@ -218,7 +252,9 @@ protected:
     void settingsChanged(const Json&) override
     {
         stopWorker();
+        stopCommandRuns();
         stopJob();
+        clearCommandCache();
         // Another service, key, address or model: what the last test said is
         // not about it. One that can be asked is tested at once, so a key
         // just pasted says straight away whether it works (no button to
@@ -240,6 +276,7 @@ protected:
     {
         stopDictionaryWorker();
         stopWorker();
+        stopCommandRuns();
         stopJob();
         stopTest();
     }
@@ -443,7 +480,7 @@ private:
     // model, and the fields of the user's own that go with each request.
     static std::string serviceOf(const tr::Settings& s)
     {
-        return s.provider + '\n' + s.key + '\n' + s.endpoint + '\n' + s.model + '\n' + s.region + '\n' + s.extra;
+        return s.provider + '\n' + s.appId + '\n' + s.key + '\n' + s.endpoint + '\n' + s.model + '\n' + s.region + '\n' + s.extra;
     }
 
     static Json itemsAnswer(const Outcome& o)
@@ -521,10 +558,123 @@ private:
         return std::nullopt;
     }
 
-    // Nothing can be sent yet: no service, or its key not given.
+    // Nothing can be sent yet: no service, or its credentials not given.
     static bool unset(const tr::Settings& settings)
     {
-        return settings.provider == "none" || (tr::needsKey(settings) && settings.key.empty());
+        return settings.provider == "none" || tr::awaitingKey(settings);
+    }
+
+    struct CommandRun {
+        long long queryId = 0;
+        std::atomic_bool canceled = false;
+        std::atomic_bool finished = false;
+        std::thread thread;
+    };
+
+    struct CachedTranslation {
+        Outcome outcome;
+        Clock::time_point stored;
+    };
+
+    static constexpr std::size_t kCommandCacheMax = 64;
+    static constexpr auto kCommandCacheTtl = 300s;
+
+    void reapFinishedCommands()
+    {
+        std::vector<std::shared_ptr<CommandRun>> done;
+        {
+            const std::lock_guard lock(m_commandMutex);
+            auto it = m_commandRuns.begin();
+            while (it != m_commandRuns.end()) {
+                if ((*it)->finished.load()) {
+                    done.push_back(std::move(*it));
+                    it = m_commandRuns.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+        for (auto& run : done) {
+            if (run->thread.joinable())
+                run->thread.join();
+        }
+    }
+
+    void stopCommandRuns()
+    {
+        std::vector<std::shared_ptr<CommandRun>> runs;
+        {
+            const std::lock_guard lock(m_commandMutex);
+            runs = std::move(m_commandRuns);
+        }
+        for (auto& run : runs)
+            run->canceled = true;
+        for (auto& run : runs) {
+            if (run->thread.joinable())
+                run->thread.join();
+        }
+    }
+
+    void clearCommandCache()
+    {
+        const std::lock_guard lock(m_cacheMutex);
+        m_commandCache.clear();
+        m_cacheOrder.clear();
+    }
+
+    static std::string commandCacheKey(const tr::Settings& s, const std::string& command, const std::string& text,
+        const std::string& target, bool zh)
+    {
+        return command + '\n' + s.provider + '\n' + s.endpoint + '\n' + s.model + '\n' + s.style + '\n' + target + '\n'
+            + (zh ? "1" : "0") + '\n' + text;
+    }
+
+    std::optional<Outcome> lookupCommandCache(const std::string& key)
+    {
+        const std::lock_guard lock(m_cacheMutex);
+        const auto it = m_commandCache.find(key);
+        if (it == m_commandCache.end())
+            return std::nullopt;
+        if (Clock::now() - it->second.stored > kCommandCacheTtl) {
+            m_commandCache.erase(it);
+            return std::nullopt;
+        }
+        return it->second.outcome;
+    }
+
+    void storeCommandCache(const std::string& key, const Outcome& outcome)
+    {
+        if (!outcome.cacheable)
+            return;
+        const std::lock_guard lock(m_cacheMutex);
+        m_commandCache[key] = CachedTranslation {outcome, Clock::now()};
+        m_cacheOrder.push_back(key);
+        while (m_commandCache.size() > kCommandCacheMax && !m_cacheOrder.empty()) {
+            const std::string oldest = std::move(m_cacheOrder.front());
+            m_cacheOrder.pop_front();
+            if (oldest != key)
+                m_commandCache.erase(oldest);
+        }
+    }
+
+    Json respondCommand(const winshun::Query& q, const tr::Settings& settings, bool zh, bool settingsLinks,
+        const wsplugin::dict::Options& dictionary, const std::atomic_bool& canceled)
+    {
+        if (auto early = gate(q, settings, zh))
+            return itemsAnswer({std::move(*early)});
+        const tr::TranslationInput input = q.command == "aidict"
+            ? tr::TranslationInput {winshun::trim(q.text), settings.target.empty() ? "auto" : settings.target}
+            : tr::translationInput(q.text, settings.target);
+        const std::string target = input.target == "auto" ? tr::targetOf(input.text, input.target) : input.target;
+        const std::string key = commandCacheKey(settings, q.command, input.text, target, zh);
+        if (auto hit = lookupCommandCache(key))
+            return itemsAnswer(*hit);
+        Outcome outcome = once(q, settings, zh, kCommandBudgetMs, settingsLinks, canceled);
+        if (canceled)
+            return {};
+        storeCommandCache(key, outcome);
+        addDictionaryRow(outcome, q, settings, zh, dictionary);
+        return itemsAnswer(outcome);
     }
 
     Json respond(const winshun::Query& q, const tr::Settings& settings, bool zh, bool settingsLinks,
@@ -535,7 +685,7 @@ private:
         // Typed in the launcher, to a chat service: a job that streams.
         if (q.source != "command" && tr::chatService(settings))
             return fromJob(q, settings, zh, settingsLinks, dictionary);
-        Outcome outcome = once(q, settings, zh, q.source == "command" ? kCommandBudgetMs : kBudgetMs, settingsLinks);
+        Outcome outcome = once(q, settings, zh, q.source == "command" ? kCommandBudgetMs : kBudgetMs, settingsLinks, m_canceled);
         addDictionaryRow(outcome, q, settings, zh, dictionary);
         return itemsAnswer(outcome);
     }
@@ -571,12 +721,17 @@ private:
         if (stream && stream->events()) {
             if (!stream->error().empty())
                 return {{tr::failedRow(stream->error(), zh)}};
+            if (q.acceptPartial && !stream->complete())
+                return {{tr::failedRow(zh ? "译文传输中断，请重试" : "The translation stream ended early. Try again.", zh)}};
             answer = tr::answerFromText(settings, stream->text(), lines);
         } else {
             answer = tr::parseAnswer(settings, response.body, zh, lines);
         }
-        if (!answer.ok)
+        if (!answer.ok) {
+            if (answer.setup)
+                return {{Item("setup", tr::cut(answer.error), tr::cut(answer.hint)).withIcon("glyph:U+E8C1").withUrl("winshun:settings")}};
             return {{tr::failedRow(answer.error, zh)}};
+        }
         if (answer.text.empty())
             return {{tr::emptyRow(text, zh)}};
         if (dictionary) {
@@ -588,7 +743,8 @@ private:
     }
 
     // One request, answered within `budgetMs`.
-    Outcome once(const winshun::Query& q, const tr::Settings& settings, bool zh, int budgetMs, bool settingsLinks)
+    Outcome once(const winshun::Query& q, const tr::Settings& settings, bool zh, int budgetMs, bool settingsLinks,
+        const std::atomic_bool& canceled)
     {
         const tr::TranslationInput input = q.command == "aidict"
             ? tr::TranslationInput {winshun::trim(q.text), settings.target.empty() ? "auto" : settings.target}
@@ -598,15 +754,63 @@ private:
         if (q.source != "command")
             partial(q.queryId, {tr::workingRow(text, zh)});
         const auto started = Clock::now();
-        if (q.source != "command" && !sleepUnlessCanceled(kSettle, m_canceled)) // typed: wait for the typing to pause
+        if (q.source != "command" && !sleepUnlessCanceled(kSettle, canceled)) // typed: wait for the typing to pause
             return {};
-        const tr::Request request = tr::buildRequest(settings, text, target, q.command == "aidict");
-        const int left = budgetMs - static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count());
-        const tr::Response response = send(settings, request, left, &m_canceled);
-        logRequest(settings, started, response);
-        if (m_canceled)
+        const auto lines = tr::linesOf(text).size();
+        bool preview = q.acceptPartial && q.command == "tr" && tr::chatService(settings);
+        const auto service = settings.provider + '\n' + settings.endpoint + '\n' + settings.model;
+        tr::BatchGate* batchGate = nullptr;
+        if (q.acceptPartial) {
+            // Local inference and a known single-slot service start serial.
+            // All other services can use the capture plugin's full parallelism
+            // until they signal a rate limit. Entries live until shutdown.
+            const bool serial = settings.provider == "local"
+                || (settings.provider == "zhipu" && settings.model == "glm-4.7-flash");
+            const std::lock_guard lock(m_serviceMutex);
+            batchGate = &m_batchGates.try_emplace(service, serial ? 1 : 3).first->second;
+            preview = preview && !m_noStream.contains(service);
+        }
+        tr::StreamReader stream;
+        std::string shown;
+        auto last = started - 150ms;
+        tr::OnData receive;
+        if (preview) {
+            const bool numbered = tr::translationModel(settings);
+            receive = [&, numbered](std::string_view chunk) {
+                stream.feed(chunk);
+                const auto now = Clock::now();
+                if (canceled || now - last < 150ms)
+                    return;
+                const std::string prefix = stream.preview(lines, numbered);
+                if (prefix.empty() || prefix == shown)
+                    return;
+                last = now;
+                shown = prefix;
+                partial(q.queryId, {Item("t", prefix).withCopy(prefix)}, true);
+            };
+        }
+        const auto left = [&] {
+            return budgetMs - static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count());
+        };
+        const tr::Request request = tr::buildRequest(settings, text, target, q.command == "aidict", preview);
+        int retries = 0;
+        tr::Response response = send(settings, request, left(), &canceled, receive, 1000, [&] { ++retries; }, batchGate);
+        if (preview && tr::refusedRequest(response.status) && !canceled && left() >= 1000) {
+            // A compatible endpoint may only accept a regular completion.
+            response = send(settings, tr::buildRequest(settings, text, target), left(), &canceled, {}, 1000, [&] { ++retries; }, batchGate);
+            if (!response.error && response.status >= 200 && response.status < 300) {
+                const std::lock_guard lock(m_serviceMutex);
+                m_noStream.insert(service);
+            }
+        }
+        logRequest(settings, started, response, retries);
+        if (canceled)
             return {};
-        return conclude(q, settings, response, nullptr, text, target, zh, settingsLinks);
+        Outcome outcome = conclude(q, settings, response, &stream, text, target, zh, settingsLinks);
+        if (q.acceptPartial && lines > 1 && outcome.cacheable
+            && tr::linesOf(outcome.items.front().copy).size() != lines)
+            outcome.cacheable = false; // a malformed batch must not poison the next try
+        return outcome;
     }
 
     // One request to a service, a busy one asked again (postRetrying). A
@@ -615,28 +819,29 @@ private:
     // asked once more without it; when that is answered, this address and
     // model are asked without it from then on.
     tr::Response send(const tr::Settings& settings, const tr::Request& request, int budgetMs, const std::atomic_bool* canceled,
-        const tr::OnData& onData = {}, int retryMs = 1000, const std::function<void()>& onRetry = {})
+        const tr::OnData& onData = {}, int retryMs = 1000, const std::function<void()>& onRetry = {}, tr::BatchGate* batchGate = nullptr)
     {
         const auto started = Clock::now();
         const std::string service = settings.endpoint + '\n' + settings.model;
         bool plain = false;
         if (!request.plainBody.empty()) {
-            const std::lock_guard lock(m_plainMutex);
+            const std::lock_guard lock(m_serviceMutex);
             plain = m_plainOnly.contains(service);
         }
         tr::Response response = tr::postRetrying(request.url, plain ? request.plainBody : request.body, request.authorization, budgetMs,
-            canceled, request.headers, onData, retryMs, onRetry);
+            canceled, request.headers, onData, retryMs, onRetry, batchGate);
         if (plain || request.plainBody.empty() || response.error || !tr::refusedRequest(static_cast<long>(response.status))
+            || (batchGate && onData && response.body.find("stream") != std::string::npos)
             || (canceled && canceled->load()))
             return response;
         const int left = budgetMs - static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count());
         if (left < 1000) // no time for another answer
             return response;
         response = tr::postRetrying(request.url, request.plainBody, request.authorization, left, canceled, request.headers, onData, retryMs,
-            onRetry);
+            onRetry, batchGate);
         if (!response.error && response.status >= 200 && response.status <= 299) {
             {
-                const std::lock_guard lock(m_plainMutex);
+                const std::lock_guard lock(m_serviceMutex);
                 m_plainOnly.insert(service);
             }
             log("info", "request provider=" + settings.provider + " refused with the fields that turn thinking off: sent without them from now on");
@@ -644,11 +849,12 @@ private:
         return response;
     }
 
-    void logRequest(const tr::Settings& settings, Clock::time_point started, const tr::Response& response)
+    void logRequest(const tr::Settings& settings, Clock::time_point started, const tr::Response& response, int retries = 0)
     {
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count();
         log("info", "request provider=" + settings.provider + (settings.standingFor.empty() ? "" : " standingFor=" + settings.standingFor)
-                + " durationMs=" + std::to_string(elapsed) + " status=" + std::to_string(response.status) + " error=" + std::to_string(response.error));
+                + " durationMs=" + std::to_string(elapsed) + " status=" + std::to_string(response.status) + " error=" + std::to_string(response.error)
+                + " busyRetries=" + std::to_string(retries) + (response.queueTimeout ? " stage=queue" : ""));
     }
 
     // The launcher's query to a chat service: the job for this text (started
@@ -741,20 +947,23 @@ private:
         };
         const tr::Response response = send(settings, request, job.local ? kLocalJobBudgetMs : kJobBudgetMs, &job.canceled,
             [&](std::string_view chunk) {
+                const auto previous = stream.text().size();
+                const bool thinking = stream.thinking();
                 stream.feed(chunk);
+                if (previous == stream.text().size() && thinking == stream.thinking())
+                    return;
                 bool tell = false;
                 {
                     const std::lock_guard lock(job.mutex);
                     // That the model began to think is said at once: it is
                     // what the row waits for, perhaps for seconds.
                     const bool began = stream.thinking() && !job.thinking;
-                    if (stream.text() != job.sofar || stream.thinking() != job.thinking) {
-                        job.sofar = stream.text();
-                        job.thinking = stream.thinking();
-                        job.busy = false;
-                        ++job.version;
-                        tell = began || Clock::now() - told >= 250ms;
-                    }
+                    // StreamReader only appends. Copy just this chunk's new answer bytes.
+                    job.sofar.append(stream.text(), previous);
+                    job.thinking = stream.thinking();
+                    job.busy = false;
+                    ++job.version;
+                    tell = began || Clock::now() - told >= 250ms;
                 }
                 job.changed.notify_all();
                 if (tell) {
@@ -906,9 +1115,16 @@ private:
     std::thread m_worker;
     std::atomic_bool m_canceled = false;
     long long m_queryId = 0;
+    std::mutex m_commandMutex;
+    std::vector<std::shared_ptr<CommandRun>> m_commandRuns;
+    std::mutex m_cacheMutex;
+    std::unordered_map<std::string, CachedTranslation> m_commandCache;
+    std::deque<std::string> m_cacheOrder;
     std::mutex m_jobMutex;
     std::shared_ptr<Job> m_job;
-    std::mutex m_plainMutex; // m_plainOnly
+    std::mutex m_serviceMutex; // service limits and capabilities
+    std::map<std::string, tr::BatchGate> m_batchGates;
+    std::set<std::string> m_noStream; // endpoints/models that only accepted a regular completion
     std::set<std::string> m_plainOnly; // the addresses and models that refused the fields that turn thinking off (send)
 };
 

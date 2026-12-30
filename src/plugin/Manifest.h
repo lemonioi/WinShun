@@ -23,12 +23,14 @@ namespace ws::plugin {
 inline constexpr int kManifestVersion = 1;
 inline constexpr const char* kProtocolVersion = "1";
 
-// A string, or {zh, en}: shown in the interface's language.
+// A string, or {zh, zh_TW, en, ru}: shown in the interface's language.
 struct Text {
     QString zh;
     QString en;
     QString ru {};
-    bool isEmpty() const noexcept { return zh.isEmpty() && en.isEmpty() && ru.isEmpty(); }
+    QString zhTw {};
+    bool isEmpty() const noexcept { return zh.isEmpty() && en.isEmpty() && ru.isEmpty() && zhTw.isEmpty(); }
+    static Text fromObject(const QJsonObject& o);
     QString pick(const QString& locale) const; // the locale's, else fallback
     friend bool operator==(const Text&, const Text&) = default;
 };
@@ -243,6 +245,7 @@ struct Manifest {
     Text trayMenu;
     QStringList pictures;
     bool settingsWindow = false;
+    bool searchPlaceholder = false; // provides plain text for the empty launcher
     bool systemSwitches = false; // provider of the search UI's existing switch rows
     bool webSearch = false; // declarative URL provider; no process or static keyword commands
     // The command that translates (GitHub #340): Win顺 hands it a text as

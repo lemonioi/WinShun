@@ -474,27 +474,36 @@ void App::applyDialogs()
         dialogRules(); // before the first look at the window in front
     if (followDialogs && !m_dialogJump) {
         DialogJump::Callbacks callbacks;
-        callbacks.setHotkey = [this](bool on) {
-            if (on)
-                return m_messages->registerHotkey(kDialogJumpHotkeyId, u"Ctrl+G"_s);
-            m_messages->unregisterHotkey(kDialogJumpHotkeyId);
+        callbacks.setHotkey = [this](const QString& shortcut) {
+            if (shortcut.isEmpty())
+                m_messages->unregisterHotkey(kDialogJumpHotkeyId);
+            else if (!m_messages->registerHotkey(kDialogJumpHotkeyId, shortcut))
+                return false;
+            if (m_dialogBar)
+                m_dialogBar->setJumpHotkey(shortcut);
             return true;
         };
         callbacks.dialogChanged = [this](HWND dialog) {
             // An elevated dialog just came up: re-probe so the bar knows at
-            // once whether it can jump or must fall back to copy.
-            if (dialog && m_serviceNav && integrity::higherThanOurs(dialog)) {
+            // once whether it can jump or must fall back to copy. Tessoa's
+            // picker cannot be driven by the service helper at all, so never
+            // suggest installing the service for it; handle it via tessoaPickerFront.
+            const bool tessoaPicker = dialog && filedialog::isTessoaPicker(dialog);
+            const bool elevated = dialog && integrity::higherThanOurs(dialog);
+            if (dialog && m_serviceNav && elevated && !tessoaPicker) {
                 m_serviceNav->refresh();
                 // Once that answer has come: a word if nothing can take it anywhere (GitHub #216).
                 QTimer::singleShot(1500ms, this, [this, dialog] { adminDialogFront(dialog); });
             }
-            if (dialog && filedialog::isTessoaPicker(dialog))
+            if (tessoaPicker && (filedialog::kind(dialog) != filedialog::Kind::Tessoa || elevated))
                 tessoaPickerFront(dialog);
             if (m_dialogBar && (!dialog || m_barWindow || createBarWindow())) {
                 if (dialog)
                     barComing();
                 m_dialogBar->setDialog(dialog);
             }
+            if (dialog && m_typing)
+                m_typing->checkFront();
         };
         callbacks.dialogMoved = [this] {
             if (m_dialogBar)
@@ -517,13 +526,20 @@ void App::applyDialogs()
                     m_dialogBar->setOrigin(dialog, from);
             }, Qt::QueuedConnection);
         };
+        callbacks.copyPickerPath = [this](HWND dialog, std::wstring path) {
+            QMetaObject::invokeMethod(this, [this, dialog, path = QString::fromStdWString(path)] {
+                if (m_dialogBar && ::GetForegroundWindow() == dialog && filedialog::kind(dialog) == filedialog::Kind::Tessoa)
+                    m_dialogBar->copyPathFallback(dialog, path);
+            }, Qt::QueuedConnection);
+        };
         callbacks.elevatedNavAvailable = [this] { return m_serviceNav && m_serviceNav->available(); };
         callbacks.navigateElevated = [this](HWND dialog, std::wstring folder) { // may be the worker thread
             if (m_serviceNav)
                 m_serviceNav->navigate(dialog, std::move(folder), {}, {});
         };
         callbacks.ownsCompanion = [this](HWND window) {
-            return m_dialogPreview && m_dialogPreview->owns(window);
+            return (m_dialogPreview && m_dialogPreview->owns(window))
+                || (m_quickLook && m_quickLook->preview() && m_quickLook->preview()->owns(window));
         };
         m_dialogJump = std::make_unique<DialogJump>(std::move(callbacks));
         updateCompanions();
@@ -532,12 +548,25 @@ void App::applyDialogs()
         m_serviceNav.reset();
     }
     if (m_dialogJump) {
-        m_dialogJump->setHotkeyEnabled(m_settings.dialogJump);
+        updateDialogHotkey();
         m_dialogJump->setAutoJump(m_settings.dialogAutoJump, m_settings.dialogAutoJumpWhen != u"back");
     }
     // Turned on with a file dialog in front: under it at once.
     if (m_dialogBar && !m_barWindow && m_dialogJump && m_dialogJump->dialog() && createBarWindow())
         m_dialogBar->setDialog(m_dialogJump->dialog());
+}
+
+void App::updateDialogHotkey()
+{
+    if (!m_dialogJump)
+        return;
+    // The clipboard can keep the file dialog in front while routing its
+    // keys. A registered chord would take precedence over its own bindings.
+    const bool enabled = m_settings.dialogJump && !recordingHotkey() && !m_keyRouter && !clipboardInCharge()
+        && !m_settings.dialogJumpHotkeyTaken(m_settings.dialogJumpHotkey);
+    m_dialogJump->setHotkey(enabled ? m_settings.dialogJumpHotkey : QString());
+    if (m_dialogBar)
+        m_dialogBar->setJumpHotkey(m_dialogJump->registered() ? m_settings.dialogJumpHotkey : QString());
 }
 
 void App::answerAutoJump(const QString& when)

@@ -44,6 +44,12 @@ namespace ws {
 void DisplayReplica::traceRows()
 {
     m_traced = true;
+    connect(this, &DisplayReplica::textEditRequested, this, [this](qint64 id, const QString& text) {
+        if (id == m_rows.idAt(0) && !text.isEmpty()) {
+            std::fprintf(stderr, "clipboard-display-edit: first row\n");
+            std::fflush(stderr);
+        }
+    });
     connect(&m_rows, &DisplayRows::rowsWanted, this, [](int row) {
         std::fprintf(stderr, "clipboard-display-rows-wanted: %d\n", row);
         std::fflush(stderr);
@@ -70,6 +76,7 @@ DisplayReplica::DisplayReplica(QQmlEngine* engine) : QQmlPropertyMap(this, nullp
         insert(QString::fromLatin1(property.name()), QVariant(property.metaType()));
     }
     insert(u"listWidth"_s, 480);
+    insert(u"typeFilter"_s, u"all"_s);
     insert(u"numberKeys"_s, u"alt"_s);
     insert(u"numberHints"_s, u"auto"_s);
     insert(u"letterJump"_s, false);
@@ -218,7 +225,7 @@ QVariant DisplayReplica::invoke(const QString& name, const QVariantList& argumen
         return screen ? QRectF(screen->availableGeometry()) : QRectF();
     }
     static const QStringList returnsValue {u"heldRow"_s, u"canMove"_s, u"addGroup"_s, u"enterGroup"_s, u"selectAll"_s,
-        u"preview"_s, u"menuItems"_s, u"categoryMenuItems"_s, u"setText"_s};
+        u"preview"_s, u"menuItems"_s, u"categoryMenuItems"_s, u"typeFilterMenuItems"_s, u"setText"_s};
     if (!returnsValue.contains(name)) {
         send({{u"type"_s, u"call"_s}, {u"id"_s, 0}, {u"name"_s, name}, {u"args"_s, QJsonArray::fromVariantList(arguments)}});
         return {}; // drag/drop and native pickers can keep their ordinary-process modal loop
@@ -383,13 +390,23 @@ void DisplayReplica::dispatch(const QJsonObject& object)
                     continue;
                 ++lists;
                 // As the keyboard takes its user there: the current row, which the view follows.
-                item->setProperty("currentIndex", args[0].toInt());
+                const int row = args[0].toInt();
+                item->setProperty("currentIndex", row);
+                // The model can receive all its ranges even if QML cannot
+                // construct a single delegate (a missing required role).
+                QMetaObject::invokeMethod(item, "forceLayout");
+                auto* current = item->property("currentItem").value<QQuickItem*>();
+                if (current && m_rows.idAt(row) > 0 && current->property("clipId").toLongLong() == m_rows.idAt(row)
+                    && !current->property("spoken").toString().isEmpty())
+                    std::fprintf(stderr, "clipboard-display-delegate: %d ready\n", row);
             }
             std::fprintf(stderr, "clipboard-display-rows-shown: row %d in %d list(s)\n", args[0].toInt(), lists);
             std::fflush(stderr);
         } else if (name == u"groupNameRequested" && args.size() == 2) emit groupNameRequested(args[0].toInt(), args[1].toInteger());
         else if (name == u"noteRequested" && args.size() == 3)
             emit noteRequested(args[0].toInteger(), args[1].toString(), args[2].toInt());
+        else if (name == u"textEditRequested" && args.size() == 2)
+            emit textEditRequested(args[0].toInteger(), args[1].toString());
         else if (name == u"stepped" && args.size() == 1) emit stepped(args[0].toInt());
         else if (QStringList {u"shown"_s, u"placed"_s, u"listChanged"_s, u"browseStepRequested"_s,
                      u"contextMenuKeyPressed"_s, u"groupSearchRequested"_s, u"pinyinHintRequested"_s}.contains(name))

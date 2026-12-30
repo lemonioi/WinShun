@@ -7,11 +7,15 @@
 #include "PaddleOcr.h"
 #include "SmartRedact.h"
 #include "CaptureOcr.h"
+#include "PinTranslateChrome.h"
 #include "TranslateOverlay.h"
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QElapsedTimer>
 #include <QFont>
 #include <QFontMetricsF>
+#include <QLinearGradient>
 #include <QMutex>
 #include <QPainter>
 #include <QScopeGuard>
@@ -19,6 +23,7 @@
 #include <QSignalSpy>
 #include <QTest>
 #include <QThread>
+#include <QTranslator>
 
 #include <cmath>
 #include <stdexcept>
@@ -386,6 +391,75 @@ private slots:
         QVERIFY(!reader.translationShown());
     }
 
+    // 识别文字后自动复制 (off by default): copies once on plain recognition
+    // (respecting mergeLinesByDefault), never on empty/QR/translation/bubble-edit.
+    void readAutoCopy()
+    {
+        using namespace ws::capture;
+        CaptureOcr reader;
+        QSignalSpy copied(&reader, &CaptureOcr::copyRequested);
+        QVERIFY(!reader.autoCopy());
+        QVERIFY(!reader.autoCopied());
+
+        const QImage sample = drawn({u"第一行测试内容"_s, u"第二行继续写。"_s}, 20, Qt::black, Qt::white);
+        reader.read(sample, 1.5);
+        QTRY_VERIFY_WITH_TIMEOUT(!reader.busy(), 15000);
+        QVERIFY(!reader.text().isEmpty());
+        QCOMPARE(copied.count(), 0);
+        QVERIFY(!reader.autoCopied());
+
+        reader.setAutoCopy(true);
+        QVERIFY(reader.autoCopy());
+        reader.read(sample, 1.5);
+        QTRY_VERIFY_WITH_TIMEOUT(!reader.busy(), 15000);
+        QCOMPARE(copied.count(), 1);
+        QCOMPARE(copied.last().at(0).toString(), reader.text());
+        QVERIFY(reader.autoCopied());
+
+        // With mergeLinesByDefault enabled, auto-copy puts the merged text on the clipboard.
+        reader.setMergeLinesByDefault(true);
+        reader.read(sample, 1.5);
+        QTRY_VERIFY_WITH_TIMEOUT(!reader.busy(), 15000);
+        QCOMPARE(copied.count(), 2);
+        QCOMPARE(copied.last().at(0).toString(), CaptureOcr::mergeLines(reader.text()));
+        QVERIFY(reader.autoCopied());
+        reader.setMergeLinesByDefault(false);
+
+        // Blank image: nothing read, nothing copied.
+        QImage blank(300, 80, QImage::Format_RGB32);
+        blank.fill(Qt::white);
+        reader.read(blank, 1.5);
+        QTRY_VERIFY_WITH_TIMEOUT(!reader.busy(), 15000);
+        QCOMPARE(copied.count(), 2);
+        QVERIFY(!reader.autoCopied());
+
+        // Translation flows do not clobber the clipboard with source text.
+        reader.read(sample, 1.5, true);
+        QTRY_VERIFY_WITH_TIMEOUT(!reader.busy(), 15000);
+        QCOMPARE(copied.count(), 2);
+        QVERIFY(!reader.autoCopied());
+
+        reader.read(sample, 1.5, false, u"已知译文"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(!reader.busy(), 15000);
+        QCOMPARE(copied.count(), 2);
+        QVERIFY(!reader.autoCopied());
+
+        // Re-opening from OcrBubble Edit (allowAutoCopy = false) skips duplicate auto-copy.
+        reader.read(sample, 1.5, false, {}, false);
+        QTRY_VERIFY_WITH_TIMEOUT(!reader.busy(), 15000);
+        QCOMPARE(copied.count(), 2);
+        QVERIFY(!reader.autoCopied());
+
+        // QR codes and pre-read text never auto-copy.
+        reader.showTexts({u"https://example.com"_s}, u"二维码"_s, u"没找到"_s);
+        QCOMPARE(copied.count(), 2);
+        QVERIFY(!reader.autoCopied());
+
+        reader.showText(u"已读文字"_s);
+        QCOMPARE(copied.count(), 2);
+        QVERIFY(!reader.autoCopied());
+    }
+
     // Small UI text, Chinese with English and decimals, one line each.
     void screenshotText()
     {
@@ -401,6 +475,73 @@ private slots:
     void darkTheme()
     {
         QCOMPARE(read(drawn({u"剪贴板历史"_s}, 16, QColor(230, 230, 230), QColor(32, 32, 32))), u"剪贴板历史"_s);
+    }
+
+    // Small single-line and narrow captures (especially 31..47 px high or wide,
+    // which used to skip padding and round down to 32 px in DBNet detection,
+    // dropping boxes below kBoxThreshold).
+    void smallSingleLineCaptures()
+    {
+        const auto card = [](int w, int h, QColor paper, QColor ink, const QString& text, const QString& family, int px,
+                              Qt::Alignment align = Qt::AlignCenter, QColor border = {}) {
+            QImage image(w, h, QImage::Format_RGB32);
+            image.fill(paper);
+            QPainter painter(&image);
+            if (border.isValid()) {
+                painter.setPen(border);
+                painter.drawRect(0, 0, w - 1, h - 1);
+            }
+            if (!text.isEmpty()) {
+                QFont font(family);
+                font.setPixelSize(px);
+                painter.setFont(font);
+                painter.setPen(ink);
+                painter.drawText(image.rect().adjusted(6, 2, -6, -2), align, text);
+            }
+            return image;
+        };
+
+        QString error;
+        const std::unique_ptr<ws::PaddleOcr> ocr = ws::PaddleOcr::load(QCoreApplication::applicationDirPath(), 2, &error);
+        QVERIFY2(ocr, qPrintable(error));
+
+        const auto checkRead = [&](const char* label, const QImage& image, const QString& expected) {
+            QList<ws::OcrPiece> pieces;
+            QVERIFY2(ocr->readPieces(image, &pieces, &error), qPrintable(error));
+            const QString got = ws::ocrLines(pieces).join(u'\n');
+            QStringList boxes;
+            for (const ws::OcrPiece& p : pieces) {
+                const QRectF r = p.quad.boundingRect();
+                boxes.append(u"[%1,%2 %3x%4]"_s.arg(r.x(), 0, 'f', 1).arg(r.y(), 0, 'f', 1).arg(r.width(), 0, 'f', 1).arg(r.height(), 0, 'f', 1));
+            }
+            QVERIFY2(got == expected, qPrintable(u"%1: got '%2', expected '%3', boxes=%4"_s.arg(QLatin1StringView(label), got, expected, boxes.join(u' '))));
+            for (const ws::OcrPiece& p : pieces)
+                QVERIFY2(image.rect().contains(p.quad.boundingRect().toAlignedRect()), label);
+        };
+
+        checkRead("dark Lemon 112x47",
+            card(112, 47, QColor(34, 34, 34), QColor(128, 128, 128), u"Lemon"_s, u"Segoe UI"_s, 22, Qt::AlignLeft | Qt::AlignBottom),
+            u"Lemon"_s);
+        checkRead("light Lemon 112x47",
+            card(112, 47, Qt::white, QColor(30, 30, 30), u"Lemon"_s, u"Segoe UI"_s, 22),
+            u"Lemon"_s);
+        checkRead("light OK 46x46",
+            card(46, 46, Qt::white, QColor(30, 30, 30), u"OK"_s, u"Segoe UI"_s, 22),
+            u"OK"_s);
+        checkRead("light CJK 64x36",
+            card(64, 36, Qt::white, QColor(30, 30, 30), u"确认"_s, u"Microsoft YaHei UI"_s, 22),
+            u"确认"_s);
+        checkRead("wide strip 300x40",
+            card(300, 40, Qt::white, QColor(30, 30, 30), u"Settings and Preferences"_s, u"Segoe UI"_s, 18),
+            u"Settings and Preferences"_s);
+
+        const QImage vertical = card(160, 40, Qt::white, QColor(30, 30, 30), u"Vertical"_s, u"Segoe UI"_s, 22)
+                                    .transformed(QTransform().rotate(90));
+        checkRead("narrow vertical 40x160", vertical, u"Vertical"_s);
+
+        // Padding small non-text regions must not produce false detections.
+        checkRead("blank dark 112x47", card(112, 47, QColor(34, 34, 34), Qt::white, {}, u"Segoe UI"_s, 22), {});
+        checkRead("blank bordered 96x38", card(96, 38, Qt::white, Qt::black, {}, u"Segoe UI"_s, 22, Qt::AlignCenter, QColor(90, 90, 90)), {});
     }
 
     // A long screenshot, looked at in strips: every line once.
@@ -1231,6 +1372,348 @@ private slots:
         QCOMPARE(CaptureOcr::mergeLines(u"清单：\n- 第一项\n1. 第二项\n2、第三项"_s),
             u"清单：\n- 第一项\n1. 第二项\n2、第三项"_s);
         QVERIFY(CaptureOcr::mergeLines(u" \n\t "_s).isEmpty());
+    }
+
+    void translationRetryIsBounded()
+    {
+        using namespace ws::capture;
+        QList<TextBlock> blocks;
+        for (int i = 0; i < 36; ++i)
+            blocks.append(TextBlock {{}, QString::number(i)});
+        const auto batches = translationBatches(blocks);
+        QCOMPARE(batches.size(), 1);
+        const auto retry = batches.first().retry(blocks);
+        QCOMPARE(retry.size(), 4);
+        QStringList parts;
+        qsizetype next = 0;
+        for (const auto& group : retry) {
+            QCOMPARE(group.first, next);
+            next += group.count;
+            parts.append(group.text);
+            QVERIFY(group.retry(blocks).isEmpty());
+        }
+        QCOMPARE(next, blocks.size());
+        QCOMPARE(parts.join(u'\n'), batches.first().text);
+        blocks[0].text = QString(2400, u'a');
+        const auto split = translationBatches(blocks);
+        QCOMPARE(split.size(), 2);
+        QVERIFY(split.first().retry(blocks).isEmpty());
+        QCOMPARE(split.last().retry(blocks).last().first, 28);
+    }
+
+    // Modern in-place translation: improved paragraph/inline grouping, adaptive
+    // frosted backdrop on complex/photo grounds, vector layout zoom sharpness,
+    // zero-reOCR selectableLines(), and floating bar / hover tip chrome.
+    void modernTranslationLayoutAndChrome()
+    {
+        using namespace ws::capture;
+        const auto line = [](double x, double y, double w, double h, const QString& text) {
+            RedactLine l;
+            l.quad = QPolygonF({QPointF(x, y), QPointF(x + w, y), QPointF(x + w, y + h), QPointF(x, y + h)});
+            l.text = text;
+            return l;
+        };
+
+        // 1. Inline same-row split fragments merge cleanly; columns stay separate.
+        const QList<TextBlock> inlineMerged = ocrBlocks({
+            line(20, 20, 80, 22, u"Click"_s),
+            line(108, 20, 60, 22, u"Save"_s),
+            line(176, 20, 110, 22, u"to apply"_s),
+            line(420, 20, 90, 22, u"Cancel"_s),
+        });
+        QCOMPARE(inlineMerged.size(), 2);
+        QCOMPARE(inlineMerged[0].text, u"Click Save to apply"_s);
+        QCOMPARE(inlineMerged[1].text, u"Cancel"_s);
+
+        // 2. Narrow card paragraph (5*h wide), first-line indent, and centred dialog lines merge.
+        const QList<TextBlock> narrowCard = ocrBlocks({
+            line(20, 20, 120, 24, u"Your session will"_s),
+            line(20, 48, 88, 24, u"expire soon."_s),
+        });
+        QCOMPARE(narrowCard.size(), 1);
+        QCOMPARE(narrowCard[0].text, u"Your session will expire soon."_s);
+
+        const QList<TextBlock> indented = ocrBlocks({
+            line(60, 20, 200, 24, u"First line indented right"_s),
+            line(20, 48, 240, 24, u"and wraps back to the margin."_s),
+        });
+        QCOMPARE(indented.size(), 1);
+
+        const QList<TextBlock> centred = ocrBlocks({
+            line(100, 20, 200, 24, u"Are you sure you want"_s),
+            line(140, 48, 120, 24, u"to delete this?"_s),
+        });
+        QCOMPARE(centred.size(), 1);
+
+        // 3. Adaptive backdrop: flat UI -> solid cover; photo/gradient -> frosted card.
+        QImage flatUi(480, 180, QImage::Format_RGB32);
+        flatUi.fill(QColor(248, 249, 251));
+        QFont font(u"Microsoft YaHei UI"_s);
+        font.setPixelSize(20);
+        {
+            QPainter p(&flatUi);
+            p.setFont(font);
+            p.setPen(QColor(24, 26, 32));
+            p.drawText(24, 52, u"Enable hardware acceleration"_s);
+        }
+        const BackdropInfo flatInfo = analyzeBackdrop(flatUi, QRect(20, 28, 300, 32));
+        QVERIFY(!flatInfo.complex);
+        QVERIFY(!flatInfo.dark);
+
+        QImage gradientPhoto(640, 340, QImage::Format_RGB32);
+        {
+            QPainter p(&gradientPhoto);
+            QLinearGradient g(0, 0, 640, 340);
+            g.setColorAt(0.0, QColor(18, 32, 68));
+            g.setColorAt(0.5, QColor(94, 42, 118));
+            g.setColorAt(1.0, QColor(20, 116, 134));
+            p.fillRect(gradientPhoto.rect(), g);
+            // Textured stripes simulating photo/comic detail behind text.
+            for (int x = 0; x < 640; x += 14)
+                p.fillRect(x, 0, 6, 340, QColor(255, 255, 255, 36));
+            p.setFont(font);
+            p.setPen(Qt::white);
+            p.drawText(36, 70, u"Press Start to continue your adventure"_s);
+            p.drawText(36, 150, u"HP 100 / MP 80"_s);
+            p.drawText(36, 230, u"Configure display and audio preferences"_s);
+        }
+        const BackdropInfo photoInfo = analyzeBackdrop(gradientPhoto, QRect(32, 46, 390, 32));
+        QVERIFY(photoInfo.complex);
+        QVERIFY(photoInfo.dark);
+
+        // 4. Structured TranslatedLayout: pending skeleton, frosted cards, full selectableLines(),
+        //    zero-reOCR even on truncated blocks, and crisp 2x vector zoom rendering.
+        QList<TextBlock> photoBlocks {
+            {QRect(32, 46, 390, 32), u"Press Start to continue your adventure"_s, 30.0, 1, true},
+            {QRect(32, 126, 150, 32), u"HP 100 / MP 80"_s, 30.0, 1, true},
+            {QRect(32, 206, 180, 32), u"Configure display"_s, 30.0, 1, true},
+        };
+        const TranslatedLayout pending = buildPendingLayout(gradientPhoto, photoBlocks, font);
+        QVERIFY(pending.hasPending());
+        QCOMPARE(pending.blocks.size(), 3);
+        const TranslatedLayout preview = buildTranslatedLayout(gradientPhoto, photoBlocks,
+            {u"按下开始"_s, {}, {}}, font, {true, true, true});
+        QVERIFY(preview.hasPending());
+        QCOMPARE(preview.blocks[0].display, u"按下开始"_s);
+        QVERIFY(preview.blocks[1].display.isEmpty());
+        QVERIFY(preview.selectableLines().isEmpty());
+        QVERIFY(preview.allTranslatedText().isEmpty());
+        QVERIFY(renderTranslatedLayout(gradientPhoto, preview) != renderTranslatedLayout(gradientPhoto, pending));
+
+        const QStringList photoTranslations {
+            u"按下开始键继续你的精彩冒险旅程"_s,
+            u"生命 100 / 魔力 80"_s,
+            u"配置显示器分辨率、刷新率与音频输出偏好设置"_s,
+        };
+        QElapsedTimer timer;
+        timer.start();
+        const TranslatedLayout layout = buildTranslatedLayout(gradientPhoto, photoBlocks, photoTranslations, font);
+        const qint64 buildMs = timer.elapsed();
+        QVERIFY(!layout.hasPending());
+        QCOMPARE(layout.blocks.size(), 3);
+        QVERIFY(layout.blocks[0].frosted);
+        QVERIFY(!layout.blocks[0].blurred.isNull());
+        QVERIFY(layout.blocks[0].blurred.sizeInBytes() < 2048); // tiny pre-blurred patch (~1 KB)
+        QCOMPARE(layout.blockAt(QPointF(60, 60)), 0);
+        QCOMPARE(layout.blockAt(QPointF(620, 320)), -1);
+
+        // selectableLines() provides complete translated text immediately (zero re-OCR).
+        const QList<RedactLine> selectable = layout.selectableLines();
+        QVERIFY(selectable.size() >= 3);
+        QString joined;
+        for (const RedactLine& rl : selectable) {
+            QVERIFY(!rl.chars.isEmpty());
+            joined += rl.text + u' ';
+        }
+        QVERIFY2(joined.contains(u"按下开始键"_s), qPrintable(joined));
+        QVERIFY2(joined.contains(u"音频输出偏好设置"_s), qPrintable(joined));
+
+        // Measure 2x vector paint latency.
+        QImage zoomed(gradientPhoto.size() * 2, QImage::Format_ARGB32_Premultiplied);
+        timer.restart();
+        {
+            QPainter p(&zoomed);
+            p.drawImage(zoomed.rect(), gradientPhoto);
+            paintTranslatedLayout(p, gradientPhoto, layout, 2.0, QPointF(0, 0), QRectF(zoomed.rect()), 0);
+        }
+        const qint64 paint2xMs = timer.elapsed();
+        qInfo("TranslateOverlay: build=%lld ms, 2x vector paint=%lld ms, blocks=%lld",
+            static_cast<long long>(buildMs), static_cast<long long>(paint2xMs),
+            static_cast<long long>(layout.blocks.size()));
+
+        // 5. Floating bar & hover tooltip chrome across modes, themes, and DPI.
+        const TranslateChromeLook lightLook {false, QColor(0x0F, 0x6C, 0xBD), QColor(), 6.0};
+        const TranslateChromeLook darkLook {true, QColor(0x4C, 0xC2, 0xFF), QColor(), 6.0};
+        const TranslateBarState readyState {TranslateBarState::Mode::Ready, true, true, u"zh"_s, {}, {}, false};
+        const TranslateBarState busyState {TranslateBarState::Mode::Busy, true, true, {}, u"正在翻译 3/8…"_s, {}, false};
+        const TranslateBarState errState {TranslateBarState::Mode::Error, false, false, {}, u"请先设置翻译服务"_s, u"设置翻译服务…"_s, true};
+        const QStringList otherLangErrors {
+            u"未找到文字（当前为其他语言识别）"_s,
+            u"未找到文字（目前為其他語言辨識）"_s,
+            u"No text (other OCR language)"_s,
+            u"Нет текста (другой язык OCR)"_s,
+        };
+        for (const double scale : {1.0, 1.5}) {
+            QFont barFont = QGuiApplication::font();
+            barFont.setPixelSize(std::max(1, static_cast<int>(std::lround(12.5 * scale))));
+            const QFontMetrics barFm(barFont);
+            const int maxMsgW = static_cast<int>(std::lround(220.0 * scale));
+            for (const QString& msg : otherLangErrors) {
+                QVERIFY2(barFm.horizontalAdvance(msg) <= maxMsgW, qUtf8Printable(msg));
+                const TranslateBarState withSource {TranslateBarState::Mode::Error, false, false, {}, msg, u"重试"_s, false, true};
+                const TranslateBarState noSource {TranslateBarState::Mode::Error, false, false, {}, msg, u"重试"_s, false, false};
+                QVERIFY(PinTranslateBar::barSize(noSource, scale).width() < PinTranslateBar::barSize(withSource, scale).width());
+                QVERIFY(!PinTranslateBar::picture(noSource, scale, scale > 1.2 ? darkLook : lightLook, -1).isNull());
+            }
+            for (const TranslateBarState& st : {readyState, busyState, errState}) {
+                const QSize sz = PinTranslateBar::barSize(st, scale);
+                QVERIFY(!sz.isEmpty());
+                const QImage pic = PinTranslateBar::picture(st, scale, scale > 1.2 ? darkLook : lightLook, 1);
+                QVERIFY(!pic.isNull());
+            }
+            const QImage tip = PinTranslateTip::picture(
+                u"Configure display and audio preferences"_s,
+                u"配置显示器分辨率、刷新率与音频输出偏好设置"_s, scale, darkLook);
+            QVERIFY(!tip.isNull());
+        }
+
+        // Optional visual inspection export when WINSHUN_VISUAL_OUT is set.
+        const QString visualOut = qEnvironmentVariable("WINSHUN_VISUAL_OUT");
+        if (!visualOut.isEmpty()) {
+            QDir().mkpath(visualOut);
+            // (a) Flat light UI + solid replacement + light floating bar + hover tip.
+            QImage uiPage(640, 320, QImage::Format_RGB32);
+            uiPage.fill(QColor(250, 250, 252));
+            {
+                QPainter p(&uiPage);
+                p.setFont(font);
+                p.setPen(QColor(28, 30, 36));
+                p.drawText(30, 56, u"Screenshots are read locally on this computer."_s);
+                p.drawText(30, 88, u"Nothing leaves until you ask for a translation."_s);
+                p.fillRect(QRect(30, 130, 190, 42), QColor(15, 108, 189));
+                p.setPen(Qt::white);
+                p.drawText(QRect(30, 130, 190, 42), Qt::AlignCenter, u"Save changes"_s);
+                p.fillRect(QRect(0, 240, 640, 80), QColor(30, 32, 38));
+                p.setPen(QColor(236, 238, 244));
+                p.drawText(30, 286, u"Ready · Press Tab to compare original"_s);
+            }
+            const QList<TextBlock> uiBlocks {
+                {QRect(26, 32, 520, 64), u"Screenshots are read locally on this computer. Nothing leaves until you ask for a translation."_s, 30.0, 2, true},
+                {QRect(60, 137, 130, 28), u"Save changes"_s, 28.0, 1, true},
+                {QRect(26, 262, 420, 30), u"Ready · Press Tab to compare original"_s, 30.0, 1, true},
+            };
+            const TranslatedLayout uiLayout = buildTranslatedLayout(uiPage, uiBlocks, {
+                u"截图完全在这台电脑本地识别，在你主动翻译前不会上传任何内容。"_s,
+                u"保存更改"_s,
+                u"就绪 · 按 Tab 快速对比原文"_s,
+            }, font);
+            const QImage uiRendered = renderTranslatedLayout(uiPage, uiLayout);
+            const QImage lightBar = PinTranslateBar::picture(readyState, 1.5, lightLook, 1);
+            const QImage lightTip = PinTranslateTip::picture(uiBlocks[0].text,
+                u"截图完全在这台电脑本地识别，在你主动翻译前不会上传任何内容。"_s, 1.5, lightLook);
+            QImage sheetLight(760, 680, QImage::Format_RGB32);
+            sheetLight.fill(QColor(232, 236, 242));
+            {
+                QPainter p(&sheetLight);
+                p.drawImage(60, 24, uiRendered);
+                p.drawImage(60, 352, lightBar);
+                p.drawImage(60, 424, lightTip);
+            }
+            sheetLight.save(QDir(visualOut).filePath(u"translate-light-ui.png"_s));
+
+            // (b) Complex dark gradient/photo + frosted glass cards + dark bar + dark tip + pending shimmer.
+            renderTranslatedLayout(gradientPhoto, preview).save(QDir(visualOut).filePath(u"translate-preview.png"_s));
+            const QImage photoRendered = renderTranslatedLayout(gradientPhoto, layout);
+            QImage photoPending = gradientPhoto.copy();
+            {
+                QPainter p(&photoPending);
+                paintTranslatedLayout(p, gradientPhoto, pending, 1.0, QPointF(0, 0), QRectF(photoPending.rect()), -1, darkLook.accent, 0.45);
+            }
+            const QImage darkBar = PinTranslateBar::picture(readyState, 1.5, darkLook, 1);
+            const QImage darkBusy = PinTranslateBar::picture(busyState, 1.5, darkLook, -1);
+            const QImage darkErr = PinTranslateBar::picture(errState, 1.5, darkLook, 0);
+            const TranslateBarState noTextState {TranslateBarState::Mode::Error, false, false, {}, u"图片里没有找到文字"_s, u"重试"_s, false, false};
+            const QImage darkNoText = PinTranslateBar::picture(noTextState, 1.5, darkLook, -1);
+            const QImage lightNoText = PinTranslateBar::picture(noTextState, 1.5, lightLook, -1);
+            const QImage darkTip = PinTranslateTip::picture(photoBlocks[2].text, photoTranslations[2], 1.5, darkLook);
+            QImage sheetDark(1360, 660, QImage::Format_RGB32);
+            sheetDark.fill(QColor(20, 22, 26));
+            {
+                QPainter p(&sheetDark);
+                p.drawImage(24, 24, photoRendered);
+                p.drawImage(688, 24, photoPending);
+                p.drawImage(24, 380, darkBar);
+                p.drawImage(24, 446, darkBusy);
+                p.drawImage(24, 512, darkErr);
+                p.drawImage(24, 578, darkNoText);
+                p.fillRect(420, 570, lightNoText.width() + 24, lightNoText.height() + 16, QColor(232, 236, 242));
+                p.drawImage(432, 578, lightNoText);
+                p.drawImage(688, 380, darkTip);
+            }
+            sheetDark.save(QDir(visualOut).filePath(u"translate-dark-frosted.png"_s));
+
+            // (c) 2x crisp vector zoom comparison.
+            zoomed.save(QDir(visualOut).filePath(u"translate-2x-vector.png"_s));
+
+            // (d) EN & RU localization visual check (Ready / Busy / Error bars + tooltip at 150% DPI).
+            constexpr int columnWidth = 760;
+            QImage sheetI18n(2 * columnWidth, 640, QImage::Format_RGB32);
+            sheetI18n.fill(QColor(232, 236, 242));
+            {
+                QPainter p(&sheetI18n);
+                p.fillRect(columnWidth, 0, columnWidth, sheetI18n.height(), QColor(20, 22, 26));
+                const QDir appDir(QCoreApplication::applicationDirPath());
+                const auto drawLocale = [&](const QString& qmName, int xOff, const TranslateChromeLook& lk,
+                                            const QString& noTextMsg, const QString& retryLabel) {
+                    QTranslator tr;
+                    const bool loaded = tr.load(appDir.filePath(qmName)) || tr.load(appDir.filePath(u"tests/"_s + qmName))
+                        || tr.load(appDir.filePath(u"src/capture-plugin/"_s + qmName));
+                    QVERIFY2(loaded, qPrintable(qmName));
+                    QVERIFY(!tr.translate("ws::capture::PinTranslateBar", "译文").isEmpty());
+                    QCoreApplication::installTranslator(&tr);
+                    const auto removeGuard = qScopeGuard([&] {
+                        QCoreApplication::removeTranslator(&tr);
+                    });
+                    const TranslateBarState rdy {TranslateBarState::Mode::Ready, true, true, u"en"_s, {}, {}, false};
+                    const TranslateBarState bsy {TranslateBarState::Mode::Busy, true, true, {}, {}, {}, false};
+                    const TranslateBarState err {TranslateBarState::Mode::Error, false, false, {}, {}, {}, true};
+                    const TranslateBarState noTxt {TranslateBarState::Mode::Error, false, false, {}, noTextMsg, retryLabel, false, false};
+                    p.drawImage(xOff, 24, PinTranslateBar::picture(rdy, 1.5, lk, 1));
+                    p.drawImage(xOff, 92, PinTranslateBar::picture(bsy, 1.5, lk, -1));
+                    p.drawImage(xOff, 160, PinTranslateBar::picture(err, 1.5, lk, 0));
+                    p.drawImage(xOff, 228, PinTranslateBar::picture(noTxt, 1.5, lk, -1));
+                    p.drawImage(xOff, 304, PinTranslateTip::picture(
+                        u"Configure display and audio preferences"_s,
+                        u"Adjust monitor resolution, refresh rate and sound output."_s, 1.5, lk));
+                };
+                drawLocale(u"capture_en.qm"_s, 20, lightLook, u"No text found in image"_s, u"Retry"_s);
+                drawLocale(u"capture_ru.qm"_s, columnWidth + 20, darkLook, u"Текст на изображении не найден"_s, u"Повторить"_s);
+            }
+            sheetI18n.save(QDir(visualOut).filePath(u"translate-i18n-en-ru.png"_s));
+        }
+    }
+
+    void webAddressDetection()
+    {
+        using ws::capture::CaptureOcr;
+        CaptureOcr reader;
+        QSignalSpy requested(&reader, &CaptureOcr::webSearchRequested);
+        const QString address = u"https://example.com/download?token="_s + QString(1200, u'a') + u"&file=2"_s;
+        reader.webSearch(address);
+        QCOMPARE(requested.size(), 1);
+        const auto link = CaptureOcr::webQuery(requested.takeFirst().at(0).toString());
+        QCOMPARE(link.text, address);
+        QVERIFY(!link.truncated);
+        const auto words = CaptureOcr::webQuery(address + u" notes"_s);
+        QCOMPARE(words.text, address.left(256));
+        QVERIFY(words.truncated);
+
+        QCOMPARE(CaptureOcr::webAddress(u"BG4JTS.github.io/ohmy-tab"_s), u"https://BG4JTS.github.io/ohmy-tab"_s);
+        QCOMPARE(CaptureOcr::webAddress(u"  https://example.com/a?b=1 \n"_s), u"https://example.com/a?b=1"_s);
+        QCOMPARE(CaptureOcr::webAddress(u"localhost:8080/api"_s), u"http://localhost:8080/api"_s);
+        QCOMPARE(CaptureOcr::webAddress(u"ordinary words"_s), QString());
+        QCOMPARE(CaptureOcr::webAddress(u"BG4JTS.github.io/ohmy-tab\nsecond line"_s), QString());
+        QCOMPARE(CaptureOcr::webAddress(u"main.py"_s), QString());
     }
 };
 

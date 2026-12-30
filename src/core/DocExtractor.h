@@ -44,14 +44,24 @@ public:
     // (0: no such limit), and the process that read one ends after it: a
     // large PDF can take hundreds of megabytes while it is read, and its
     // process keeps much of that afterwards (wsbench --document-memory).
-    DocExtractor(int maxProcesses, Priority priority, std::uint64_t alone = 0);
+    DocExtractor(int maxProcesses, Priority priority, std::uint64_t alone = 0, std::wstring program = {});
     ~DocExtractor();
     DocExtractor(const DocExtractor&) = delete;
     DocExtractor& operator=(const DocExtractor&) = delete;
 
-    // Bytes of UTF-8 per document. Their text is limited rather than their
-    // size (ContentSizeLimits::Document): most of a large one is pictures.
+    // Why the last attempt to start WinShunExtract.exe failed; `step == nullptr`
+    // once one has started (or before any start failed). Privacy-safe (no paths).
+    struct StartFailure {
+        const char* step = nullptr;
+        std::uint32_t error = 0;
+        bool missing = false;
+    };
+    StartFailure lastStartFailure() const;
+
+    // UTF-8 bytes, independent of the original file size (ContentSizeLimits).
+    // A workbook can repeat a single shared string in millions of cells.
     static constexpr std::size_t kMaxText = 16u << 20;
+    static constexpr std::size_t kMaxWorkbookText = 64u << 20;
 
     struct Result {
         extractproto::Status status = extractproto::Status::Failed;
@@ -153,7 +163,7 @@ public:
     static std::wstring programPath(); // WinShunExtract.exe, next to this program
 
 private:
-    std::unique_ptr<Process> start();
+    std::unique_ptr<Process> start(StartFailure& failure);
     // One request and its answer. False: no answer (`retry`: not tried, or
     // cancelled); the process that was asked is ended then, and after an
     // answer too with `endAfter`. `after`: sent right after the request (a
@@ -171,12 +181,14 @@ private:
     const Priority m_priority;
     const unsigned m_codePage;
     const std::uint64_t m_alone;
+    const std::wstring m_program;
     bool m_aloneBusy = false; // a document of m_alone bytes or more is being read
-    std::mutex m_mutex;
+    mutable std::mutex m_mutex;
     std::condition_variable_any m_cv;
     std::vector<std::unique_ptr<Process>> m_idle;
     int m_running = 0; // processes, idle or reading
     std::chrono::steady_clock::time_point m_retryStartAt {}; // after starting one failed
+    StartFailure m_lastStartFailure;
     std::jthread m_reaper; // last: ends idle processes
 };
 

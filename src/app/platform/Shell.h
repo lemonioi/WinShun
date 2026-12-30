@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 
+struct IFileDialog;
+
 // Thin wrappers over Explorer/Shell behaviour.
 namespace ws::shell {
 
@@ -98,6 +100,12 @@ struct InstalledBrowser {
     QString program;
 };
 std::vector<InstalledBrowser> installedBrowsers();
+// The user's Windows default web browser executable (from the https/http
+// protocol association), or empty when none is registered or found on disk.
+QString defaultBrowserProgram();
+// Friendly display name for a browser executable (StartMenuInternet name,
+// protocol friendly app name, or file base name).
+QString browserDisplayName(const QString& program);
 // Whether a program file ("msedge.exe") is one of them. Reads the registry.
 bool isBrowser(const QString& exe);
 // A command prompt (cmd.exe; in Windows Terminal when that is the default)
@@ -179,6 +187,10 @@ void runCommandLine(const QString& line, const QString& words, bool hidden, bool
 // start) for main to return at once; -1 when it was not.
 int hiddenHelper();
 // An installed app by its launch path, "shell:AppsFolder\<id>" (see AppCatalog).
+// Working directory for launchApp(): the file's own folder for portable
+// programs and shortcuts (matching shell::open and Explorer), empty for
+// shell:AppsFolder\... IDs and bare executable names.
+QString launchWorkingDirectory(const QString& launchPath);
 void launchApp(const QString& launchPath, bool asAdministrator = false, std::function<void(bool)> done = {});
 // Normalizes, deduplicates, and prunes paths whose ancestor folder is already
 // in the batch so IFileOperation does not fail trying to delete an item twice
@@ -232,6 +244,8 @@ QString pickFolder(HWND owner, const QString& title, const QString& start = {});
 // The standard "open file" dialog (modal), for one file of the kinds in
 // `filters` ({"插件压缩包", "*.zip;*.wsplugin"} pairs). Empty when cancelled.
 QString pickFile(HWND owner, const QString& title, const std::vector<std::pair<QString, QString>>& filters);
+using ShowSaveDialog = std::function<HRESULT(IFileDialog*, HWND)>;
+
 struct SaveFileFilter {
     QString name;      // display label, e.g. "PDF 文档"
     QString pattern;   // semicolon-separated glob(s), e.g. "*.pdf" or "*.jpg;*.jpeg"
@@ -245,7 +259,7 @@ QString pickSaveFile(HWND owner, const QString& title, const QString& fileName, 
 // The same, offering several file types in the dialog's format dropdown;
 // `defaultFilterIndex` (0-based) selects the initial entry.
 QString pickSaveFile(HWND owner, const QString& title, const QString& fileName,
-    const std::vector<SaveFileFilter>& filters, int defaultFilterIndex = 0);
+    const std::vector<SaveFileFilter>& filters, int defaultFilterIndex = 0, const ShowSaveDialog& show = {});
 
 } // namespace ws::shell
 

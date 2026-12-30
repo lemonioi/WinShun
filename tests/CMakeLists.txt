@@ -67,7 +67,7 @@ endforeach()
 # null once a second engine (the settings window's) has loaded that type.
 winshun_test(tst_qmlsignatures LIBRARIES Qt6::Core)
 
-winshun_test(tst_paster SOURCES app/platform/Paster.cpp app/platform/Foreground.cpp INCLUDES app core LIBRARIES user32 comctl32)
+winshun_test(tst_paster SOURCES app/platform/Paster.cpp app/platform/Foreground.cpp INCLUDES app core LIBRARIES user32 comctl32 ole32 uiautomationcore)
 
 # The paste the index service presses in an administrator's window (GitHub
 # #277): the keys, and the request (its live part needs the elevated harness).
@@ -161,6 +161,10 @@ winshun_test(tst_contentdetails
     LIBRARIES wscore wsextract miniz Qt6::Gui Qt6::Qml comdlg32 gdi32 ole32
     PROPERTIES TIMEOUT 90 ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
 winshun_app_test(tst_contentpane 120 --preview-results --content-pane --renderer d3d11)
+winshun_app_test(tst_spreadsheetpreview 60 --preview-results --spreadsheet-preview --renderer d3d11 --russian --size roomy --width 580)
+winshun_app_test(tst_hexpreviewui 60 --preview-results --hex-preview --renderer d3d11)
+winshun_app_test(tst_hexpreviewnarrow 60 --preview-results --hex-preview --renderer d3d11 --narrow --russian --size roomy)
+winshun_app_test(tst_previewvolume 45 --preview-results --audio-preview --volume-controls --renderer d3d11 --narrow)
 
 # ws plugin (GitHub #251), end to end: the real ws.exe against the real App,
 # isolated (--probe-runtime) and on a pipe of the probe's own, through the
@@ -170,8 +174,13 @@ winshun_app_test(tst_wsplugin 180 --probe-runtime --ws-plugin-check $<TARGET_FIL
 # The clipboard's 清空 key: what is in no group goes, 固定 and the groups stay,
 # Ctrl+Z brings it back.
 winshun_app_test(tst_clipboardclear 90 --preview-results --clipboard-clear --renderer d3d11)
+winshun_app_test(tst_clipboardpaste 90 --preview-results --clipboard-hold-pick --renderer d3d11)
+winshun_app_test(tst_dialogjumprecorder 60 --preview-settings --dialog-jump-recorder --width 760 --renderer d3d11)
+winshun_app_test(tst_entryrecorder 90 --preview-settings --entry-recorder --width 760 --english --renderer d3d11)
+winshun_app_test(tst_contentformats 60 --preview-settings --content-formats --width 760 --renderer d3d11)
 
 winshun_test(tst_querysyntax LIBRARIES wscore)
+winshun_app_test(tst_namefilters 45 --preview-results --navigation-workflows --name-filters --narrow --renderer d3d11)
 
 winshun_test(tst_fuzzymatch LIBRARIES wscore)
 winshun_test(tst_searchaccel LIBRARIES wscore)
@@ -183,41 +192,51 @@ winshun_test(tst_panelcolumns SOURCES app/PanelColumns.cpp app/platform/IniStore
 
 winshun_test(tst_explorerview SOURCES app/platform/FolderViewHit.cpp INCLUDES app LIBRARIES oleacc oleaut32 ole32 user32)
 winshun_test(tst_explorerselection
-    SOURCES app/platform/ExplorerSelection.cpp app/platform/FileManagers.cpp app/platform/IniStore.cpp app/platform/FolderViewHit.cpp
-        app/platform/Integrity.cpp app/platform/Shell.cpp
+    SOURCES app/platform/ExplorerSelection.cpp app/platform/FileDialog.cpp app/platform/DialogRules.cpp
+        app/platform/BlenderFileDialog.cpp app/platform/FileManagers.cpp app/platform/IniStore.cpp
+        app/platform/FolderViewHit.cpp app/platform/Integrity.cpp app/platform/Shell.cpp
     INCLUDES app
-    LIBRARIES wscore Qt6::Gui ole32 oleaut32 oleacc shell32 shlwapi user32 advapi32 taskschd userenv)
+    LIBRARIES wscore Qt6::Gui comctl32 ole32 oleaut32 oleacc shell32 shlwapi uiautomationcore user32 advapi32 taskschd userenv)
 
 add_test(NAME tst_previewinteractions COMMAND WinShun --preview-results
     "${CMAKE_CURRENT_BINARY_DIR}/preview-interactions" --preview-interactions)
 set_tests_properties(tst_previewinteractions PROPERTIES TIMEOUT 40)
+# Reopening a hidden PreviewWindow stays cloaked until its fresh frame swaps (#844).
+winshun_app_test(tst_previewreveal 60 --preview-results --preview-reveal --renderer d3d11)
 
 winshun_test(tst_markdownpreview
-    SOURCES app/MarkdownPreview.cpp app/MarkdownPreview.h
-    INCLUDES app
+    SOURCES app/MarkdownPreview.cpp app/MarkdownPreview.h core/SyntaxSpans.cpp core/SyntaxSpans.h
+    INCLUDES app core
     LIBRARIES Qt6::Gui)
+
+winshun_test(tst_hexpreview
+    SOURCES app/HexRows.cpp app/HexRows.h
+    INCLUDES app core
+    LIBRARIES wscore Qt6::Qml)
 
 # A preview handler whose program has gone (Word closed behind Win顺's back) is
 # started again: a handler of the test's own, served by a second process.
+# The cases share a COM class: one registers it for the user while another expects it to be missing.
 winshun_test(tst_previewhost
     SOURCES app/platform/PreviewHost.cpp app/platform/PreviewHost.h app/platform/PreviewHelper.cpp
         app/platform/PreviewHelper.h app/platform/FrontKeeper.cpp app/platform/WindowEffects.cpp app/platform/Foreground.cpp
     INCLUDES app core
     LIBRARIES Qt6::Gui advapi32 comctl32 gdi32 dwmapi ole32 shell32 shlwapi user32
-    PROPERTIES TIMEOUT 90)
+    PROPERTIES TIMEOUT 90 RESOURCE_LOCK preview_handler)
 
-qt_add_executable(tst_spacepreview tst_spacepreview.cpp) # 空格预览's keys (GitHub #637)
-target_include_directories(tst_spacepreview PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
-target_link_libraries(tst_spacepreview PRIVATE Qt6::Core Qt6::Test)
-add_test(NAME tst_spacepreview COMMAND tst_spacepreview)
+winshun_test(tst_spacepreview INCLUDES core LIBRARIES Qt6::Core) # 空格预览's keys (GitHub #637)
 
 winshun_test(tst_launchernavigation INCLUDES app LIBRARIES wscore)
+
+# Keyword transitions and the rendered command icon on the selected tab.
+winshun_app_test(tst_keywordscope 90 --preview-results --keyword-scope --renderer d3d11)
 
 # The launcher's controller on a temporary index: scopes and kinds of file,
 # Tab into folders and back, what Enter does and says for a row typed in a
 # folder's window (a terminal opens there, GitHub #430). Nothing is opened in
 # the shell.
 winshun_app_test(tst_launcherfilters 90 --preview-results --file-type-folder --renderer d3d11)
+winshun_app_test(tst_emptyfooter 60 --preview-results --empty-footer --renderer d3d11)
 
 # First-run gating and draft/commit behavior in the real App and QML, with
 # temporary profiles and process-local HKCU redirection. No clipboard writes.
@@ -419,6 +438,8 @@ winshun_test(tst_capturesettings
 # without windows.
 winshun_test(tst_capture SOURCES capture/CaptureSession.cpp capture/AnnotationModel.cpp LIBRARIES wscapture Qt6::Qml)
 # Qt6::Qml only for QML_ELEMENT's macros: no QML imports to look for.
+# Automatic screenshot saving (#853): action matrix, off-GUI queue and error stages.
+winshun_test(tst_captureautosave SOURCES capture/CaptureSession.cpp capture/AnnotationModel.cpp LIBRARIES wscapture Qt6::Qml)
 
 # HDR scRGB -> sRGB tone mapping parity & speed, and warm HDR Grabber trimming.
 winshun_test(tst_hdr LIBRARIES wscapture pdh)
@@ -539,12 +560,20 @@ add_test(NAME tst_appearance COMMAND tst_appearance)
 set_tests_properties(tst_appearance PROPERTIES ENVIRONMENT
     "QT_QUICK_BACKEND=software;QT_ENABLE_HIGHDPI_SCALING=0;QT_SCALE_FACTOR=1.5")
 
-winshun_test(tst_core LIBRARIES wscore wsextract miniz)
+winshun_test(tst_contentmerge LIBRARIES wscore)
+winshun_test(tst_foldersearch LIBRARIES wscore)
+winshun_test(tst_core LIBRARIES wscore wsextract miniz DEPENDS WinShunExtract)
 # The file grew past the object-file format's 65 536 sections (a Debug compile
 # has no /GL to pack them): C1128 stopped the whole Debug build.
 target_compile_options(tst_core PRIVATE /bigobj)
 
 winshun_test(tst_diagnostics SOURCES app/Diagnostics.cpp service/Log.cpp INCLUDES app service LIBRARIES wscore miniz)
+
+winshun_test(tst_idletrim
+    SOURCES app/platform/HotPages.cpp app/platform/IdleTrim.cpp app/platform/MemoryReport.cpp app/platform/ProcessUsage.cpp
+    INCLUDES app core
+    LIBRARIES wscore Qt6::Gui psapi user32
+    PROPERTIES RUN_SERIAL TRUE ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 winshun_test(tst_clipboard LIBRARIES wscore)
 
@@ -595,7 +624,7 @@ winshun_test(tst_keyrouter
             app/platform/Foreground.cpp app/platform/KeyListener.cpp app/platform/TypeToSearch.cpp
             app/platform/ExternalPreview.cpp app/platform/Integrity.cpp
     INCLUDES app core
-    LIBRARIES wscore miniz user32 advapi32 shcore dwmapi comctl32 imm32 oleacc oleaut32 ole32
+    LIBRARIES wscore miniz user32 advapi32 shcore shell32 dwmapi comctl32 imm32 oleacc oleaut32 ole32
     PROPERTIES RESOURCE_LOCK hotkeys)
 
 # Win顺's INI files written without the caller waiting (diagnostics
@@ -687,6 +716,7 @@ winshun_test(tst_receivedfolders SOURCES app/ReceivedFolders.cpp INCLUDES app LI
 # removed, and restoring (a path leaving the folder refused), some parts only
 # (GitHub #502); the plugins' passwords sealed with the backup password, in
 # credentials of the test's own.
+winshun_test(tst_pluginstorage SOURCES app/PluginStorage.cpp app/BackupFiles.cpp INCLUDES app LIBRARIES wsplugin miniz Qt6::Gui advapi32)
 winshun_test(tst_backup SOURCES app/BackupFiles.cpp app/BackupSecrets.cpp INCLUDES app LIBRARIES miniz Qt6::Core advapi32 bcrypt)
 
 # Sites' icons as read from what a site sends (PNG, ICO), damaged ones too;
@@ -840,6 +870,12 @@ winshun_test(tst_localsend
 # then three engines on 127.0.0.1 pairing, sharing and revoking.
 winshun_test(tst_shunsync LIBRARIES wsshunsync DEFINITIONS SHUNSYNC_VECTORS="${PROJECT_SOURCE_DIR}/docs/shunsync-test-vectors.json")
 
+winshun_app_test(tst_placeholder 30 --preview-results --placeholder --renderer d3d11)
+winshun_test(tst_calendar SOURCES calendar-plugin/Planner.cpp calendar-plugin/Planner.h
+    INCLUDES calendar-plugin core LIBRARIES wsplugin Qt6::QmlIntegration
+    DEFINITIONS WINSHUN_CALENDAR_MANIFEST="${CMAKE_BINARY_DIR}/generated/winshun.calendar.json")
+winshun_test(tst_yiyan DEFINITIONS YIYAN_EXE="$<TARGET_FILE:WinShunYiyan>" DEPENDS WinShunYiyan WinShunPluginHost)
+
 # winshun.break's clock (src/break-plugin/Schedule), built in again: the
 # notice, the wait for a pause in typing, long breaks, time away, quiet
 # times, postpone, skip and strict, with made-up times.
@@ -898,6 +934,25 @@ winshun_test(tst_otp
     DEFINITIONS WINSHUN_OTP_EXE="$<TARGET_FILE:WinShunOtp>"
     DEPENDS WinShunOtp)
 
+# winshun.deskbox (src/deskbox-plugin): layout persistence & snapping, pinyin
+# matcher & natural sort, dry-run/execute/undo auto-organizer (including
+# reparse-point safety), Direct2D software renderer & hit testing, hostUi specs,
+# manifest validation, end-to-end JSON-RPC lifecycle, and --preview PNG export.
+winshun_test(tst_deskbox
+    SOURCES deskbox-plugin/Model.cpp deskbox-plugin/Matcher.cpp deskbox-plugin/SmartBox.cpp
+            deskbox-plugin/Organizer.cpp deskbox-plugin/BoxRenderer.cpp
+            deskbox-plugin/ConflictCheck.cpp deskbox-plugin/PhosphorIcons.cpp
+            deskbox-plugin/WallpaperBlur.cpp
+            deskbox-plugin/PopupMenu.cpp deskbox-plugin/DesktopLayer.cpp
+            deskbox-plugin/ShellBridge.cpp deskbox-plugin/ManagerUi.cpp
+    INCLUDES deskbox-plugin plugins-sdk core
+    LIBRARIES wscore wsplugin Qt6::Gui d2d1 dwrite windowscodecs shcore shell32 shlwapi ole32 oleaut32 user32 gdi32 uxtheme psapi winmm imm32
+    DEFINITIONS WINSHUN_DESKBOX_EXE="$<TARGET_FILE:WinShunDeskBox>"
+                WINSHUN_DESKBOX_MANIFEST="${PROJECT_SOURCE_DIR}/src/deskbox-plugin/package/plugin.json"
+                WINSHUN_DESKBOX_PHOSPHOR_FONT="${PROJECT_SOURCE_DIR}/src/deskbox-plugin/icons/PhosphorDeskBox.ttf"
+                WINSHUN_DESKBOX_UI_FONT="${PROJECT_SOURCE_DIR}/resources/fonts/AlibabaPuHuiTi-3-55-Regular.ttf"
+    DEPENDS WinShunDeskBox)
+
 # winshun.topmost's windows (src/topmost-plugin/Pins) and the line round one
 # on top (Border), built in again: which windows are the user's, the switch
 # itself and the line's pieces, on windows of the test's own.
@@ -922,12 +977,21 @@ winshun_test(tst_windowfind
     DEPENDS WinShunWindowFind)
 
 # winshun.mic-feedback (src/mic-feedback-plugin): audio level/gating DSP
-# (Meter), bottom overlay geometry/colors (Overlay), manifest validation, and
-# end-to-end JSON-RPC lifecycle of WinShunMicFeedback.exe.
+# (Meter), Kaldi Fbank/LFR/CMVN/WAV (Fbank), post-processing & hotword
+# dictionary (TextPostProcess), zero-hook trigger state machine (VoiceTrigger),
+# cloud URL/model helpers (CloudAsr), local CTC/token decoding (LocalAsr),
+# voice history store (HistoryStore), Dynamic Pill overlay (Overlay),
+# manifest validation, and end-to-end JSON-RPC lifecycle of WinShunMicFeedback.exe.
 winshun_test(tst_micfeedback
-    SOURCES mic-feedback-plugin/Meter.cpp mic-feedback-plugin/Overlay.cpp mic-feedback-plugin/SessionMonitor.cpp
-    INCLUDES mic-feedback-plugin plugin
-    LIBRARIES wsplugin d2d1 dwrite ole32 shell32 shcore user32 gdi32
+    SOURCES mic-feedback-plugin/Meter.cpp mic-feedback-plugin/Fbank.cpp
+            mic-feedback-plugin/TextPostProcess.cpp mic-feedback-plugin/VoiceTrigger.cpp
+            mic-feedback-plugin/VoiceCommand.cpp mic-feedback-plugin/TextInjector.cpp
+            mic-feedback-plugin/CloudAsr.cpp mic-feedback-plugin/LocalAsr.cpp
+            mic-feedback-plugin/GpuAsr.cpp
+            mic-feedback-plugin/HistoryStore.cpp mic-feedback-plugin/Overlay.cpp
+            mic-feedback-plugin/SessionMonitor.cpp
+    INCLUDES mic-feedback-plugin plugin plugins-sdk core ${PROJECT_SOURCE_DIR}/third_party/miniz
+    LIBRARIES wsplugin miniz sherpa_onnx_headers d2d1 dwrite ole32 shell32 shcore shlwapi user32 gdi32 winhttp bcrypt ws2_32
     DEFINITIONS WINSHUN_MICFEEDBACK_EXE="$<TARGET_FILE:WinShunMicFeedback>"
                 WINSHUN_MICFEEDBACK_MANIFEST="${PROJECT_SOURCE_DIR}/src/mic-feedback-plugin/package/plugin.json"
     DEPENDS WinShunMicFeedback)
@@ -937,8 +1001,8 @@ winshun_test(tst_micfeedback
 # the plugin's program with the C runtime) is asked of WinShunArchive.exe
 # itself, on the small archives of fixtures/archives.
 winshun_test(tst_archive
-    SOURCES archive-plugin/Index.cpp
-    INCLUDES archive-plugin archive-reader plugins-common
+    SOURCES archive-plugin/Index.cpp core/TextUtil.cpp
+    INCLUDES archive-plugin archive-reader plugins-common core
     DEFINITIONS WINSHUN_ARCHIVE_EXE="$<TARGET_FILE:WinShunArchive>"
                 WINSHUN_ARCHIVE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/archives"
     DEPENDS WinShunArchive)
@@ -982,7 +1046,7 @@ winshun_test(tst_kill SOURCES kill-plugin/Processes.cpp INCLUDES kill-plugin LIB
 winshun_test(tst_translate
     SOURCES translate-plugin/Translate.cpp translate-plugin/Dictionary.cpp translate-plugin/Http.cpp
     INCLUDES translate-plugin plugins-sdk plugins-common ${PROJECT_SOURCE_DIR}/third_party/miniz
-    LIBRARIES Qt6::Network winhttp iphlpapi winsqlite3 miniz
+    LIBRARIES Qt6::Network winhttp iphlpapi winsqlite3 miniz bcrypt
     DEFINITIONS WINSHUN_TRANSLATE_MANIFEST="${PROJECT_SOURCE_DIR}/src/translate-plugin/package/plugin.json"
     DEPENDS WinShunTranslate)
 
@@ -1176,9 +1240,15 @@ winshun_test(tst_printscreen
     INCLUDES app/platform core
     LIBRARIES wscapture Qt6::Core advapi32 user32)
 
-# Pin history cycling (#446): recall ordering, edit/close refresh, PNG compression
-# generation guard, eviction, and rendering on-disk CaptureHistory shots.
-winshun_test(tst_pinhistory LIBRARIES wscapture PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# Pin history cycling (#446) and visual overview model (#868): recall ordering,
+# edit/close refresh, PNG compression generation guard, eviction, visible byte
+# usage, pinned-vs-capture provenance, hidden-window thumbnail guard, and
+# rendering on-disk CaptureHistory shots.
+winshun_test(tst_pinhistory
+    SOURCES capture-plugin/CapturePinHistory.cpp capture-plugin/CapturePinHistory.h
+    INCLUDES capture-plugin
+    LIBRARIES wscapture Qt6::Qml
+    PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # 晾衣绳 (src/capture/Clothesline): where the pictures hang, when the line comes
 # down and goes back, and what hangs with its files (only its own are deleted).
@@ -1345,6 +1415,7 @@ winshun_test_label(desktop:goesToAFile tst_dialogrules)
 winshun_test_label(desktop:describesAWindow tst_dialogrules)
 winshun_test_label(desktop:wpfWindow tst_dialogrules)
 winshun_test_label(desktop:revealInSaveDialog tst_filedialog)
+winshun_test_label(desktop:selectionInOpenAndSaveDialogs tst_filedialog)
 winshun_test_label(desktop:crossProcessWin32AndUiaControls tst_windowfind)
 winshun_test_label(alone:keys tst_numberhints)
 winshun_test_label(whole tst_shellmenu)

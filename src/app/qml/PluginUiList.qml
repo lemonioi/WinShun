@@ -141,8 +141,11 @@ Item {
                 anchors.margins: Theme.edge(root.dpr) + 4
                 anchors.rightMargin: Theme.edge(root.dpr) + (listScroll.visible ? 10 : 4)
                 clip: true
+                reuseItems: true
                 spacing: 2
                 boundsBehavior: Flickable.StopAtBounds
+                // Scrolls only when rows overflow; otherwise wheel events pass through to an enclosing scrollable page.
+                interactive: contentHeight > height + 0.5
                 activeFocusOnTab: true
                 model: root.filteredItems
                 highlightFollowsCurrentItem: true

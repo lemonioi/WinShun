@@ -70,8 +70,17 @@ class CaptureOcr : public QObject {
     Q_PROPERTY(bool needsPackage READ needsPackage NOTIFY changed FINAL)
     // The words may well be wrong: another language's, most likely (PaddleOcr::unsure). 识别语言 is offered with them.
     Q_PROPERTY(bool unsure READ unsure NOTIFY changed FINAL)
+    // Non-empty ("latin", "korean", …) when a built-in non-Chinese language model
+    // read the current picture, so OcrPanel can highlight the language state and
+    // offer one-click switch back to Chinese/English (#861).
+    Q_PROPERTY(QString activeLanguage READ activeLanguage NOTIFY changed FINAL)
+    Q_PROPERTY(QString activeLanguageName READ activeLanguageName NOTIFY changed FINAL)
     // [Capture] OcrMergeLines: the window shows the words read with each paragraph's lines joined (合并换行 lit).
     Q_PROPERTY(bool mergeLinesByDefault READ mergeLinesByDefault NOTIFY mergeLinesByDefaultChanged FINAL)
+    // [Capture] OcrAutoCopy: copies recognized text to the clipboard automatically once read() succeeds.
+    Q_PROPERTY(bool autoCopy READ autoCopy NOTIFY autoCopyChanged FINAL)
+    // True for the current round when done() auto-copied the recognized text.
+    Q_PROPERTY(bool autoCopied READ autoCopied NOTIFY changed FINAL)
     // The picture the words are read from, for the window to show beside
     // them; null when they are from no picture (二维码, words read before).
     // With a signal of its own: the window lets it go when it closes.
@@ -104,7 +113,8 @@ public:
     // `thenTranslate`: and asks for the words' translation once they are read.
     // `translation`: the words' translation is this already (a pin of 截图翻译
     // asked for its words): shown under them once they are read, nothing asked for.
-    void read(const QImage& image, double dpr, bool thenTranslate = false, const QString& translation = {});
+    // `allowAutoCopy`: false when reopening already-copied text (e.g. OcrBubble's 编辑).
+    void read(const QImage& image, double dpr, bool thenTranslate = false, const QString& translation = {}, bool allowAutoCopy = true);
     // Plain text read without touching the OCR window or running table
     // structure detection (slanet-plus.onnx): used by quick OCR copy/search.
     // Single-slot: a newer readText() supersedes any pending one.
@@ -133,9 +143,17 @@ public:
     bool needsPackage() const { return !m_pendingImage.isNull(); }
     bool unsure() const { return m_unsure; }
     bool textUnsure() const { return m_textUnsure; } // the same of readText()'s and readTable()'s words, as `done` is called
+    QString activeLanguage() const { return m_activeLanguage; }
+    QString activeLanguageName() const { return languageLabel(m_activeLanguage); }
+    QString textActiveLanguage() const { return m_textActiveLanguage; }
+    QString textActiveLanguageName() const { return languageLabel(m_textActiveLanguage); }
+    static QString languageLabel(const QString& id);
     Q_INVOKABLE void setupRecognition() { emit setupRequested(); }
     // 识别语言: where another language's reading model is picked, in Win顺's settings.
     Q_INVOKABLE void chooseLanguage() { emit languageRequested(); }
+    // Removes the active non-Chinese language model on the worker thread and
+    // immediately re-reads the current picture with the default Chinese/English model (#861).
+    Q_INVOKABLE void restoreDefaultLanguage();
 
     // The lines of `image` with their corners and characters' places, in its
     // own pixels (SmartRedact.h); queued independently of smart redaction so
@@ -154,7 +172,7 @@ public:
     // as 打开链接 and never opened by itself.
     void showTexts(const QStringList& texts, const QString& title, const QString& none);
     // The window shows words read before (识别屏幕文字's 编辑, #198): as a reading's, no link offered.
-    void showText(const QString& text);
+    void showText(const QString& text, const QString& table = {}, const QString& tableHtml = {});
 
     QImage picture() const { return m_picture; }
     QSize pictureSize() const { return m_picture.size(); }
@@ -187,6 +205,15 @@ public:
             emit mergeLinesByDefaultChanged();
         }
     }
+    bool autoCopy() const { return m_autoCopy; }
+    void setAutoCopy(bool on)
+    {
+        if (m_autoCopy != on) {
+            m_autoCopy = on;
+            emit autoCopyChanged();
+        }
+    }
+    bool autoCopied() const { return m_autoCopied; }
     QString table() const { return m_table; }
     // The same table for the programs that take one with its merged cells
     // (Excel, WPS, Word): <table> with rowspan and colspan (OcrTable::html).
@@ -196,7 +223,7 @@ public:
     Q_INVOKABLE void copyTable() { if (!m_table.isEmpty()) emit copyTableRequested(m_table, m_tableHtml); }
     // The text (the selection, else all of it) as one line, for the search box.
     Q_INVOKABLE void search(const QString& text);
-    // The same one line, for the default web search.
+    // Send the full selection. Both OCR entry points prepare it in webQuery().
     Q_INVOKABLE void webSearch(const QString& text);
     // Asks for the translation of the text (the selection, else all of it),
     // its lines put together as paragraphs (ocrParagraphs), up to
@@ -219,15 +246,24 @@ public:
     bool translationShown() const { return m_translating || !m_translation.isEmpty() || !m_translationNote.isEmpty(); }
     // Lines as words, trimmed, cut at what a search box takes; empty when no words.
     static QString oneLine(const QString& text);
+    struct WebQuery {
+        QString text;
+        bool truncated = false;
+    };
+    static WebQuery webQuery(const QString& text);
     // Joins soft-wrapped OCR lines into readable paragraphs while preserving
     // sentence-ending breaks, blank-line paragraph gaps, and list items.
     Q_INVOKABLE static QString mergeLines(const QString& text);
+    // Recognized web address (with scheme added when omitted, e.g. "BG4JTS.github.io/ohmy-tab"),
+    // or empty when `text` is not a direct web address.
+    Q_INVOKABLE static QString webAddress(const QString& text);
     Q_INVOKABLE void close() { emit closeRequested(); }
     Q_INVOKABLE void openLink(const QString& url) { emit openLinkRequested(url); }
 
 signals:
     void changed();
     void mergeLinesByDefaultChanged();
+    void autoCopyChanged();
     void pictureChanged();
     void copyRequested(const QString& text);
     // The table as text (tabs between cells) and as HTML: both go to the clipboard.
@@ -282,10 +318,12 @@ private:
     };
     void enqueueScan(const QImage& image, const QRect& region, double dpr, bool grayscale, std::function<void(RedactScan)> done);
     void work(const std::stop_token& stop);
-    void done(int round, const QString& text, const OcrTable& table, const QString& error, const QList<OcrTextMap::Run>& runs, bool unsure);
+    void done(int round, const QString& text, const OcrTable& table, const QString& error, const QList<OcrTextMap::Run>& runs,
+        bool unsure, const QString& activeLanguage);
     void setPicture(const QImage& picture);
-    void textDone(int ticket, const QString& text, const QString& error, bool unsure = false);
-    void tableDone(int ticket, TableResult result);
+    void textDone(int ticket, const QString& text, const QString& error, bool unsure = false, const QString& activeLanguage = {});
+    void tableDone(int ticket, TableResult result, const QString& activeLanguage = {});
+    void defaultLanguageRestored(bool ok);
     void clearTranslation();
     void scanDone(int ticket, RedactScan scan);
     void lineScanDone(int ticket, QList<RedactLine> lines);
@@ -293,19 +331,28 @@ private:
     bool m_busy = false;
     bool m_unsure = false;
     bool m_textUnsure = false;
+    QString m_activeLanguage;
+    QString m_textActiveLanguage;
     QString m_text;
     QString m_message;
     QString m_title;
     QString m_link;
     bool m_mergeLinesByDefault = false;
+    bool m_autoCopy = false;
+    bool m_allowAutoCopy = false;
+    bool m_autoCopied = false;
+    bool m_pendingAllowAutoCopy = true;
+    bool m_restoreAllowAutoCopy = true;
     QString m_table;
     QString m_tableHtml;
     int m_round = 0;
     QImage m_pendingImage;
     double m_pendingDpr = 1;
     QImage m_picture;
+    double m_pictureDpr = 1;
     OcrTextMap m_map;
     bool m_thenTranslate = false;
+    bool m_restoreThenTranslate = false; // re-translate after switching back to default OCR language
     QString m_knownTranslation; // read(): shown with the words once read
     bool m_translating = false;
     int m_translateTicket = 0;
@@ -319,6 +366,7 @@ private:
     std::optional<TextJob> m_textJob;
     std::optional<ScanJob> m_scan;
     std::deque<LineJob> m_lineQueue;
+    bool m_restoreDefaultRequested = false;
     // Those of the last reading of each kind asked for (the GUI thread's).
     Unwanted m_jobUnwanted;
     Unwanted m_textUnwanted;

@@ -90,12 +90,15 @@ struct Calls {
     QList<qint64> touched;
     QList<QImage> recorded;
     QList<QByteArray> recordedProjects;
+    QList<QImage> hung;
+    QList<QByteArray> hungProjects;
     QList<QImage> saved;
     QList<QString> savedPaths;
     int savePickers = 0;
     QList<QImage> pinned;
     QList<QPoint> pinnedAt;
     QList<QString> styles;
+    QList<QStringList> lastTools;
     int closed = 0;
     QList<bool> cloaks;
     int shows = 0;
@@ -120,17 +123,27 @@ struct Rig {
             calls.recorded.append(image);
             calls.recordedProjects.append(p);
         };
-        hooks.save = [this](const QImage& image, const QString& path) {
+        hooks.hang = [this](const QImage& image, const QByteArray& p) {
+            calls.hung.append(image);
+            calls.hungProjects.append(p);
+        };
+        hooks.save = [this](const QImage& image, const PictureTarget& target) {
+            const auto& path = target.path;
             calls.saved.append(image);
             calls.savedPaths.append(path);
         };
-        hooks.chooseSavePath = [this](QQuickWindow*, QSize) { ++calls.savePickers; return savePath; };
+        hooks.chooseSavePath = [this](QQuickWindow*, const QImage&) { ++calls.savePickers; return PictureTarget {savePath}; };
         hooks.pin = [this](const QImage& image, const QByteArray&, QPoint at) {
             calls.pinned.append(image);
             calls.pinnedAt.append(at);
         };
         hooks.styles = [] { return QString(); };
         hooks.stylesChanged = [this](const QString& json) { calls.styles.append(json); };
+        hooks.lastTools = [this] { return lastTools; };
+        hooks.lastToolsChanged = [this](const QStringList& names) {
+            lastTools = names;
+            calls.lastTools.append(names);
+        };
         hooks.closed = [this] { ++calls.closed; };
         editor.setHooks(std::move(hooks));
         // A window of 1000 x 700 at 150 %: Qt's real buffer scale is exactly 1.5 there.
@@ -138,6 +151,7 @@ struct Rig {
     }
 
     QString savePath = u"C:/chosen/capture.png"_s; // intercepted by the save hook; no file is written
+    QStringList lastTools;
 
     // The window position (logical) of a device pixel inside an image pixel: Qt's
     // logical positions are whole device pixels over the scale (1.5 here).
@@ -243,6 +257,122 @@ private slots:
         QCOMPARE(planDone(Origin::Owner, true, true).exit, Exit::HandBack);
         QCOMPARE(planDone(Origin::Owner, false, true).exit, Exit::HandBack);
         QVERIFY(!planDone(Origin::Owner, true, true).record);
+        // Clothesline: Enter copies (new entry when modified, original when unchanged) without altering the card on the line.
+        QCOMPARE(planDone(Origin::Line, true, true).exit, Exit::NewEntry);
+        QCOMPARE(planDone(Origin::Line, false, true).exit, Exit::TouchOriginal);
+        QCOMPARE(planDone(Origin::Line, false, false).exit, Exit::NewEntry);
+        QVERIFY(!planDone(Origin::Line, true, true).record);
+    }
+
+    // A picture opened from the clothesline (openLine): F4 / Hang replaces that
+    // card in place with all annotations preserved, HangNew hangs a separate
+    // copy, and Enter copies to the clipboard without mutating the card on the line.
+    void linePictureUpdatesInPlaceOrCopiesCleanly()
+    {
+        Rig rig;
+        rig.editor.setLineAvailable(true);
+        bool cardAlive = true;
+        int copiedOriginal = 0;
+        QList<QImage> replaced;
+        QList<QByteArray> replacedProjects;
+        QList<bool> replacedChanged;
+        auto target = [&] {
+            CaptureEditor::LineTarget line;
+            line.image = rig.base;
+            line.project = rig.original;
+            line.alive = [&] { return cardAlive; };
+            line.copyOriginal = [&] { ++copiedOriginal; };
+            line.replace = [&](const QImage& image, const QByteArray& project, bool changed) {
+                replaced.append(image);
+                replacedProjects.append(project);
+                replacedChanged.append(changed);
+            };
+            return line;
+        };
+
+        // 1) Draw a rectangle and text box on top of the existing arrow, then press Hang (F4):
+        // updates in place with all annotations kept, does not hang a duplicate, does not touch clipboard.
+        QVERIFY(rig.editor.openLine(target()));
+        QVERIFY(rig.editor.isOpen());
+        QVERIFY(rig.editor.fromLine());
+        QVERIFY(!rig.editor.fromPin());
+        QVERIFY(rig.editor.hangable());
+        QCOMPARE(rig.editor.copyText(), u"复制"_s);
+        QCOMPARE(rig.editor.model()->document().items.size(), qsizetype(1));
+
+        rig.editor.model()->setTool(rig.toolIndex(Kind::Rect));
+        rig.drag(QPoint(200, 80), QPoint(320, 180));
+        rig.editor.model()->setTool(rig.toolIndex(Kind::Text));
+        rig.click(QPoint(220, 210));
+        rig.editor.model()->commitText(u"待办备注"_s);
+        QCOMPARE(rig.editor.model()->document().items.size(), qsizetype(3));
+
+        rig.editor.act(int(CaptureSession::Action::Hang));
+        QVERIFY(!rig.editor.isOpen());
+        QCOMPARE(replaced.size(), qsizetype(1));
+        QVERIFY(replacedChanged[0]);
+        QVERIFY(rig.calls.hung.isEmpty());
+        QVERIFY(rig.calls.copied.isEmpty());
+        QString error;
+        const std::optional<Project> saved = readProject(replacedProjects[0], &error);
+        QVERIFY2(saved.has_value(), qPrintable(error));
+        QCOMPARE(saved->doc.items.size(), qsizetype(3));
+
+        // 2) Unchanged Hang reports changed=false so the host can just peek the card without rewriting files.
+        QVERIFY(rig.editor.openLine(target()));
+        rig.editor.act(int(CaptureSession::Action::Hang));
+        QVERIFY(!rig.editor.isOpen());
+        QCOMPARE(replaced.size(), qsizetype(2));
+        QVERIFY(!replacedChanged[1]);
+
+        // 3) HangNew (right-clicking the hanger button) hangs a brand-new card instead of replacing.
+        QVERIFY(rig.editor.openLine(target()));
+        rig.editor.model()->setTool(rig.toolIndex(Kind::Rect));
+        rig.drag(QPoint(40, 150), QPoint(140, 220));
+        rig.editor.act(int(CaptureSession::Action::HangNew));
+        QVERIFY(!rig.editor.isOpen());
+        QCOMPARE(replaced.size(), qsizetype(2));
+        QCOMPARE(rig.calls.hung.size(), qsizetype(1));
+
+        // 4) Enter with modifications copies to the clipboard without mutating the card on the line.
+        QVERIFY(rig.editor.openLine(target()));
+        rig.editor.model()->setTool(rig.toolIndex(Kind::Rect));
+        rig.drag(QPoint(40, 150), QPoint(140, 220));
+        QVERIFY(rig.editor.keyPressed(Qt::Key_Return, 0));
+        QVERIFY(!rig.editor.isOpen());
+        QCOMPARE(replaced.size(), qsizetype(2));
+        QCOMPARE(rig.calls.copied.size(), qsizetype(1));
+        QCOMPARE(copiedOriginal, 0);
+
+        // 5) Unchanged Enter while the card is still on the line copies the original via LineTarget::copyOriginal.
+        QVERIFY(rig.editor.openLine(target()));
+        QVERIFY(rig.editor.keyPressed(Qt::Key_Return, 0));
+        QCOMPARE(copiedOriginal, 1);
+        QCOMPARE(rig.calls.copied.size(), qsizetype(1));
+
+        // 6) Unchanged Enter when the card was removed meanwhile falls back to copying the composed image.
+        cardAlive = false;
+        QVERIFY(rig.editor.openLine(target()));
+        QVERIFY(rig.editor.keyPressed(Qt::Key_Return, 0));
+        QCOMPARE(copiedOriginal, 1);
+        QCOMPARE(rig.calls.copied.size(), qsizetype(2));
+        cardAlive = true;
+
+        // 7) Deleting all annotations and pressing Hang produces an empty project so old .wsedit is cleared.
+        QVERIFY(rig.editor.openLine(target()));
+        rig.click(QPoint(95, 60)); // select the arrow
+        QVERIFY(rig.editor.keyPressed(Qt::Key_Delete, 0));
+        QCOMPARE(rig.editor.model()->document().items.size(), qsizetype(0));
+        rig.editor.act(int(CaptureSession::Action::Hang));
+        QCOMPARE(replaced.size(), qsizetype(3));
+        QVERIFY(replacedChanged[2]);
+        QVERIFY(replacedProjects[2].isEmpty());
+
+        // 8) Opening a history entry resets fromLine so Hang hangs a new card as before.
+        QVERIFY(rig.editor.openHistory(7));
+        QVERIFY(!rig.editor.fromLine());
+        rig.editor.act(int(CaptureSession::Action::Hang));
+        QCOMPARE(rig.calls.hung.size(), qsizetype(2));
     }
 
     // A picture another plugin lent (the host's picture_edit): Enter, the
@@ -348,7 +478,8 @@ private slots:
         QCOMPARE(place.topLeft, QPoint(0, 0));
     }
 
-    // GitHub #343: the window on a pin is the pin grown a toolbar.
+    // Pin editing: the canvas window adapts strictly to the picture (+ inset),
+    // and the toolbar/style panel floats in its own window above, below, or inside.
     void pinWindowLayout()
     {
         using namespace editview;
@@ -357,59 +488,64 @@ private slots:
         QCOMPARE(pinInset(1.0), 1);
         QCOMPARE(pinInset(1.25), 1);
         QCOMPARE(pinInset(1.5), 2);
-        // A narrow pin with room: the band above it, as wide as the toolbar,
-        // the canvas centred under it; no minimum size beyond that.
+        // A narrow pin with room: canvas window fits the picture ONLY (not stretched by chrome);
+        // the floating bar sits above it with an 8 logical px (12 device px) gap.
         const QRect pin(1000, 600, 300, 200);
-        PinLayout layout = pinLayout(pin, 1.5, 84, 660, work);
-        QCOMPARE(layout.window, QSize(660, 220)); // 84 + 135, made even: whole device px at 150 %
+        PinLayout layout = pinLayout(pin, 1.5, 84, 660, 8, work);
+        QCOMPARE(layout.window, QSize(204, 136)); // ceil(304/1.5)=203->204, ceil(204/1.5)=136 (whole device px)
+        QCOMPARE(layout.barWindow, QSize(660, 84));
         QVERIFY(!layout.below);
-        QCOMPARE(layout.canvasX, 345);
-        QRect view = pinViewport(QSize(990, 330), pin.size(), 126, layout.canvasX, layout.below, 2);
-        QCOMPARE(view, QRect(345, 126, 300, 200));
-        WindowPlace place = placeForPin(pin, view.topLeft(), QSize(990, 330), room);
-        QCOMPARE(place.topLeft, QPoint(655, 474));
+        QVERIFY(!layout.inside);
+        QRect view = pinViewport(QSize(306, 204), pin.size(), 2);
+        QCOMPARE(view, QRect(3, 2, 300, 200));
+        WindowPlace place = placeForPin(pin, view.topLeft(), QSize(306, 204), room);
+        QCOMPARE(place.topLeft, QPoint(997, 598));
         QVERIFY(place.exact);
-        // No room above: the band below it, the canvas at the window's top.
+        QCOMPARE(layout.barTopLeft, QPoint(655, 598 - 12 - 126)); // centred over canvas, 12 px above
+        // No room above: the bar flips below the canvas, canvas stays exact on the pin.
         const QRect high(1000, 50, 300, 200);
-        layout = pinLayout(high, 1.5, 84, 660, work);
+        layout = pinLayout(high, 1.5, 84, 660, 8, work);
         QVERIFY(layout.below);
-        view = pinViewport(QSize(990, 330), high.size(), 126, layout.canvasX, layout.below, 2);
-        QCOMPARE(view, QRect(345, 2, 300, 200));
-        QVERIFY(view.y() + view.height() <= 330 - 126);
-        place = placeForPin(high, view.topLeft(), QSize(990, 330), room);
-        QCOMPARE(place.topLeft, QPoint(655, 48));
+        QVERIFY(!layout.inside);
+        QCOMPARE(layout.window, QSize(204, 136));
+        place = placeForPin(high, view.topLeft(), QSize(306, 204), room);
+        QCOMPARE(place.topLeft, QPoint(997, 48));
         QVERIFY(place.exact);
-        // At the bottom of the work area: above, still exact.
+        QCOMPARE(layout.barTopLeft, QPoint(655, 48 + 204 + 12));
+        // At the bottom of the work area: bar above, canvas exact.
         const QRect low(1000, 1250, 300, 150);
-        layout = pinLayout(low, 1.5, 84, 660, work);
+        layout = pinLayout(low, 1.5, 84, 660, 8, work);
         QVERIFY(!layout.below);
-        // Near the right edge, the toolbar wider than the pin: the window stays
-        // in the work area and the canvas lies at its right, still exact.
+        QVERIFY(!layout.inside);
+        // Near the right edge, bar wider than pin: canvas stays on the pin, bar clamps inside work.
         const QRect right(2400, 600, 150, 100);
-        layout = pinLayout(right, 1.5, 84, 660, work);
-        QCOMPARE(layout.window, QSize(660, 152));
-        QCOMPARE(layout.canvasX, 828);
-        view = pinViewport(QSize(990, 228), right.size(), 126, layout.canvasX, layout.below, 2);
-        place = placeForPin(right, view.topLeft(), QSize(990, 228), room);
+        layout = pinLayout(right, 1.5, 84, 660, 8, work);
+        QCOMPARE(layout.window, QSize(104, 70));
+        QCOMPARE(layout.barTopLeft.x() + 990, work.right() + 1);
+        view = pinViewport(QSize(156, 105), right.size(), 2);
+        place = placeForPin(right, view.topLeft(), QSize(156, 105), room);
         QVERIFY(place.exact);
-        QCOMPARE(place.topLeft.x() + 990, work.right() + 1 + 2);
-        // Near the left edge likewise, the canvas at the window's left.
-        layout = pinLayout(QRect(10, 600, 150, 100), 1.5, 84, 660, work);
-        QCOMPARE(layout.canvasX, 12);
-        // A pin wider than the toolbar: the window is the canvas and its insets.
-        layout = pinLayout(QRect(100, 600, 1200, 300), 1.5, 84, 660, work);
-        QCOMPARE(layout.window.width(), 804);
-        QVERIFY(layout.canvasX >= 2 && layout.canvasX <= 4);
-        // As tall as the work area: no taller than it, and the canvas scrolls.
+        // Near the left edge likewise: bar clamps to work.left().
+        layout = pinLayout(QRect(10, 600, 150, 100), 1.5, 84, 660, 8, work);
+        QCOMPARE(layout.barTopLeft.x(), work.left());
+        // A pin wider than the bar: canvas window fits the picture; bar stays compact and centred.
+        layout = pinLayout(QRect(100, 600, 1200, 300), 1.5, 84, 660, 8, work);
+        QCOMPARE(layout.window, QSize(804, 204));
+        QCOMPARE(layout.barWindow, QSize(660, 84));
+        // As tall as the work area: canvas clamped to work area height and scrolls; bar floats inside top.
         const QRect tall(1000, 0, 300, 1400);
-        layout = pinLayout(tall, 1.5, 84, 660, work);
-        QCOMPARE(layout.window.height(), 932);
-        view = pinViewport(QSize(990, 1398), tall.size(), 126, layout.canvasX, layout.below, 2);
+        layout = pinLayout(tall, 1.5, 84, 660, 8, work);
+        QCOMPARE(layout.window, QSize(204, 932));
+        QVERIFY(layout.below);
+        QVERIFY(layout.inside);
+        QCOMPARE(layout.barTopLeft.y(), work.top() + 12);
+        view = pinViewport(QSize(306, 1398), tall.size(), 2);
         QVERIFY(view.height() < 1400);
         QVERIFY(view.y() >= 2 && view.y() + view.height() <= 1398 - 2);
-        // Whole device px at 100 % and 125 % too.
-        QCOMPARE(pinLayout(pin, 1.0, 84, 660, QRect(0, 0, 1920, 1040)).window, QSize(660, 285));
-        QCOMPARE(pinLayout(pin, 1.25, 84, 660, QRect(0, 0, 2400, 1300)).window, QSize(660, 248));
+        // Tiny pin at 100 % and whole device px at 100 % and 125 % too.
+        QCOMPARE(pinLayout(QRect(500, 400, 40, 30), 1.0, 84, 660, 8, QRect(0, 0, 1920, 1040)).window, QSize(42, 32));
+        QCOMPARE(pinLayout(pin, 1.0, 84, 660, 8, QRect(0, 0, 1920, 1040)).window, QSize(302, 202));
+        QCOMPARE(pinLayout(pin, 1.25, 84, 660, 8, QRect(0, 0, 2400, 1300)).window, QSize(244, 164));
     }
 
     void pinKeysInPlace()
@@ -433,12 +569,11 @@ private slots:
         QVERIFY(rig.editor.openPin(makeTarget()));
         QVERIFY(rig.editor.pinMode());
         QVERIFY(layouts.count() >= 1);
-        // No title bar: the band above the picture, and the picture's own size, nothing round it.
-        QCOMPARE(rig.editor.topHeight(), CaptureEditor::kPinToolbarRow + CaptureEditor::kPinStripHeight);
+        // No title bar or band in the canvas window: picture only (+ inset).
+        QCOMPARE(rig.editor.topHeight(), 0);
         QCOMPARE(rig.editor.bottomHeight(), 0);
-        QCOMPARE(rig.editor.viewportDevice(), QRect(2, 126, 300, 200));
+        QCOMPARE(rig.editor.viewportDevice().size(), QSize(300, 200));
         QCOMPARE(rig.editor.originDevice(), QPoint(0, 0));
-        QCOMPARE(rig.editor.viewRect().top(), 84.0);
         // E switches to ellipse; Esc exits the active tool first (#415), next Esc leaves the pin as it was.
         rig.editor.model()->setTool(rig.toolIndex(Kind::Rect));
         rig.drag(QPoint(30, 30), QPoint(120, 90));
@@ -549,6 +684,9 @@ private slots:
         QQuickWindow window;
         window.setFlags(Qt::Window | Qt::FramelessWindowHint);
         window.resize(1000, 700);
+        QQuickWindow barWindow;
+        barWindow.setFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus);
+        barWindow.resize(500, 84);
         Rig rig(QSize(200, 120), false);
         const QImage picture = noise(QSize(300, 200), 9);
         const QScreen* screen = QGuiApplication::primaryScreen();
@@ -562,7 +700,11 @@ private slots:
         QList<bool> modes;
         QList<bool> cloaks;
         hooks.window.show = [](QQuickWindow* w) { w->show(); };
-        hooks.window.cloak = [&cloaks](QQuickWindow*, bool on) { cloaks.append(on); };
+        hooks.window.showNoActivate = [](QQuickWindow* w) { w->show(); };
+        hooks.window.cloak = [&cloaks, &window](QQuickWindow* w, bool on) {
+            if (w == &window)
+                cloaks.append(on);
+        };
         hooks.window.pinMode = [&modes](QQuickWindow*, bool on) { modes.append(on); };
         // The window's place on the screen as Qt keeps it (the offscreen platform has no native frame).
         hooks.window.nativeRect = [](QQuickWindow* w) {
@@ -577,58 +719,114 @@ private slots:
         hooks.window.cursor = [&cursor] { return cursor; };
         rig.editor.setHooks(hooks);
         rig.editor.attach(&window);
+        rig.editor.attachPinBar(&barWindow);
         rig.editor.setChromeWidth(500); // what QML's rows would ask for
         QPoint pinAt;
+        int moveCount = 0;
         bool shown = true;
-        auto open = [&](QPoint at) {
+        auto open = [&](QPoint at, const QImage& img = QImage(), double zoom = 1.0) {
+            const QImage use = img.isNull() ? picture : img;
             CaptureEditor::PinTarget target;
-            target.image = picture;
-            target.picture = QRect(work.topLeft() + at, picture.size());
-            target.zoom = 1.0;
+            target.image = use;
+            target.picture = QRect(work.topLeft() + at, editview::shownSize(use.size(), zoom));
+            target.zoom = zoom;
             target.alive = [] { return true; };
             target.setShown = [&shown](bool on) { shown = on; };
             target.replace = [](const QImage&, const QByteArray&) {};
             pinAt = target.picture.topLeft();
-            target.moveTo = [&pinAt](QPoint to) { pinAt = to; };
+            target.moveTo = [&pinAt, &moveCount](QPoint to) {
+                pinAt = to;
+                ++moveCount;
+            };
             return rig.editor.openPin(target);
         };
 
-        // Room above: the band above, the window as wide as the rows, the canvas on the pin.
+        // Room above: canvas window fits the picture ONLY (not stretched to chromeWidth),
+        // floating bar sits above it at chromeWidth, canvas on the pin.
         QVERIFY(open(QPoint(200, 300)));
         QCOMPARE(modes, QList<bool> {true});
         QVERIFY(QTest::qWaitForWindowExposed(&window));
         const editview::PinLayout expected = editview::pinLayout(QRect(work.topLeft() + QPoint(200, 300), picture.size()), dpr,
-            CaptureEditor::kPinToolbarRow + CaptureEditor::kPinStripHeight, 500, work);
+            CaptureEditor::kPinToolbarRow + CaptureEditor::kPinStripHeight, 500, CaptureEditor::kPinBarGap, work);
         QCOMPARE(window.size(), expected.window);
+        QVERIFY(window.width() < barWindow.width()); // canvas is NOT stretched by the toolbar
+        QCOMPARE(barWindow.size(), expected.barWindow);
+        QVERIFY(barWindow.isVisible());
         QVERIFY(!rig.editor.toolbarBelow());
         QCOMPARE(rig.editor.viewportDevice().size(), picture.size());
         QCOMPARE(hooks.window.nativeRect(&window).topLeft() + rig.editor.imageInWindow(), work.topLeft() + QPoint(200, 300));
+        QVERIFY(hooks.window.nativeRect(&barWindow).bottom() < hooks.window.nativeRect(&window).top());
         // Shown (uncloaked) once laid out, and only then the pin hidden.
         QTRY_VERIFY_WITH_TIMEOUT(!shown, 3000);
         QVERIFY(!cloaks.isEmpty());
         QCOMPARE(cloaks.first(), true);
         QCOMPARE(cloaks.last(), false);
+        // Widening chromeWidth (e.g. selecting a wider tool panel) widens ONLY the bar, never the canvas.
+        const QSize canvasBeforeWiden = window.size();
+        rig.editor.setChromeWidth(620);
+        QTRY_COMPARE_WITH_TIMEOUT(barWindow.width(), 620, 1000);
+        QCOMPARE(window.size(), canvasBeforeWiden);
         rig.editor.close();
         QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 3000);
+        QVERIFY(!barWindow.isVisible());
         QVERIFY(shown);
 
-        // No room above: the band below, the canvas at the window's top, still on the pin.
+        // No room above: the floating bar flips below, canvas stays exact on the pin.
+        rig.editor.setChromeWidth(500);
         QVERIFY(open(QPoint(200, 20)));
         QVERIFY(rig.editor.toolbarBelow());
         QCOMPARE(rig.editor.topHeight(), 0);
-        QCOMPARE(rig.editor.viewportDevice().top(), editview::pinInset(dpr));
         QTRY_VERIFY_WITH_TIMEOUT(!shown, 3000);
         QCOMPARE(hooks.window.nativeRect(&window).topLeft() + rig.editor.imageInWindow(), work.topLeft() + QPoint(200, 20));
+        QVERIFY(hooks.window.nativeRect(&barWindow).top() > hooks.window.nativeRect(&window).bottom());
         rig.editor.close();
         QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 3000);
 
-        // The band dragged: the window goes along to the pixel; let go of, the
+        // Zooming in pin mode adapts the canvas window size to the zoomed picture (and repositions the bar)
+        // without moving the underlying pin when not dragged.
+        moveCount = 0;
+        QVERIFY(open(QPoint(200, 300)));
+        QTRY_VERIFY_WITH_TIMEOUT(!shown, 3000);
+        const QSize at100 = window.size();
+        rig.editor.zoomTo(2.0);
+        QCOMPARE(rig.editor.zoom(), 2.0);
+        QVERIFY(window.width() > at100.width());
+        QVERIFY(window.height() > at100.height());
+        QCOMPARE(rig.editor.viewportDevice().size(), QSize(600, 400));
+        QVERIFY(!hooks.window.nativeRect(&barWindow).intersects(hooks.window.nativeRect(&window)));
+        rig.editor.zoomTo(0.5);
+        QCOMPARE(rig.editor.zoom(), 0.5);
+        QVERIFY(window.width() < at100.width());
+        QVERIFY(window.height() < at100.height());
+        QCOMPARE(rig.editor.viewportDevice().size(), QSize(150, 100));
+        // Z on a zoomed small pin returns to 100% and restores the 100% window size.
+        rig.editor.toggleFit();
+        QCOMPARE(rig.editor.zoom(), 1.0);
+        QCOMPARE(window.size(), at100);
+        rig.editor.close();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 3000);
+        QCOMPARE(moveCount, 0);
+
+        // A large pin opened shrunk (e.g. 30 %): pressing Z expands the canvas window to 100 % / fit-to-screen.
+        const QImage big = noise(QSize(1200, 800), 13);
+        QVERIFY(open(QPoint(200, 300), big, 0.3));
+        QTRY_VERIFY_WITH_TIMEOUT(!shown, 3000);
+        const QSize shrunkSize = window.size();
+        rig.editor.toggleFit();
+        QVERIFY(rig.editor.zoom() > 0.5);
+        QVERIFY(window.width() > shrunkSize.width());
+        QVERIFY(window.height() > shrunkSize.height());
+        rig.editor.close();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 3000);
+
+        // The band dragged: both windows go along to the pixel; let go of, the
         // pin is where the canvas is, also when there was no room for all of
         // it there. A click moves nothing.
         const auto canvasAt = [&] { return hooks.window.nativeRect(&window).topLeft() + rig.editor.imageInWindow(); };
         QVERIFY(open(QPoint(200, 300)));
         QTRY_VERIFY_WITH_TIMEOUT(!shown, 3000);
         const QPoint start = canvasAt();
+        const QPoint barStart = hooks.window.nativeRect(&barWindow).topLeft();
         cursor = QPoint(5000, 70);
         rig.editor.bandPressed();
         rig.editor.bandReleased();
@@ -637,6 +835,7 @@ private slots:
         cursor += QPoint(-60, -30);
         rig.editor.bandDragged();
         QCOMPARE(canvasAt(), start + QPoint(-60, -30));
+        QCOMPARE(hooks.window.nativeRect(&barWindow).topLeft(), barStart + QPoint(-60, -30));
         QCOMPARE(pinAt, start); // told once, at the end
         rig.editor.bandReleased();
         QCOMPARE(pinAt, start + QPoint(-60, -30));
@@ -653,10 +852,11 @@ private slots:
         QCOMPARE(pinAt, canvasAt());
         QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 3000);
 
-        // An ordinary picture: an ordinary window again.
+        // An ordinary picture: an ordinary window again, pin bar stays hidden.
         QVERIFY(rig.editor.openHistory(1));
         QCOMPARE(modes, (QList<bool> {true, false}));
         QVERIFY(!rig.editor.pinMode());
+        QVERIFY(!barWindow.isVisible());
         rig.editor.close();
         QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 3000);
     }
@@ -1014,6 +1214,34 @@ private slots:
         QCOMPARE(rig.calls.saved.size(), qsizetype(1));
         QVERIFY(rig.calls.savedPaths[0].isEmpty()); // the folder's automatic name
         QVERIFY(!rig.editor.isOpen());
+    }
+
+    void cropPinAndReopen()
+    {
+        Rig rig;
+        PinWindow pin(rig.base, {120, 120}, {});
+        QVERIFY(pin.hwnd());
+        const auto edit = [&] {
+            CaptureEditor::PinTarget target;
+            target.picture = pin.pictureRect();
+            target.zoom = pin.zoom();
+            target.alive = [&] { return pin.hwnd() != nullptr; };
+            target.replace = [&](const QImage& image, const QByteArray& project) { pin.setPicture(image, project); };
+            return rig.editor.openPin(std::move(target), pin.editingProject());
+        };
+        QVERIFY(edit());
+        rig.drag(rig.base.rect().bottomRight(), QPoint(300, 200));
+        const QRect crop = rig.editor.model()->cropRect();
+        QVERIFY(crop.size() != rig.base.size());
+        QVERIFY(rig.editor.keyPressed(Qt::Key_Return, 0));
+        QCOMPARE(differing(pin.image(), rig.base.copy(crop)), 0);
+
+        QVERIFY(edit());
+        QCOMPARE(rig.editor.model()->cropRect(), crop);
+        rig.drag(crop.bottomRight(), QPoint(450, 350));
+        QVERIFY(rig.editor.keyPressed(Qt::Key_Return, 0));
+        QCOMPARE(differing(pin.image(), rig.base), 0);
+        QVERIFY(rig.calls.copied.isEmpty());
     }
 
     void pinDone()
@@ -1549,7 +1777,8 @@ private slots:
             int pickerCalls = 0;
             QSize pickerSize;
             CaptureEditor::Hooks hooks;
-            hooks.save = [&](const QImage&, const QString& path) {
+            hooks.save = [&](const QImage&, const PictureTarget& target) {
+                const auto& path = target.path;
                 ++saveOtherCalls;
                 savedOtherPath = path;
             };
@@ -1557,10 +1786,10 @@ private slots:
                 ++saveSourceCalls;
                 savedSourcePath = path;
             };
-            hooks.chooseSavePath = [&](QQuickWindow*, QSize size) {
+            hooks.chooseSavePath = [&](QQuickWindow*, const QImage& image) {
                 ++pickerCalls;
-                pickerSize = size;
-                return u"C:\\chosen\\copy.png"_s;
+                pickerSize = image.size();
+                return PictureTarget {u"C:\\chosen\\copy.png"_s};
             };
             editor.setHooks(std::move(hooks));
             editor.setMetrics({1000, 700}, 1.0);
@@ -1600,12 +1829,13 @@ private slots:
             QString pdfReturn;
             CaptureEditor pdfEditor;
             CaptureEditor::Hooks pdfHooks;
-            pdfHooks.chooseSavePdfPath = [&](QQuickWindow*, const QString& base, QSize) {
+            pdfHooks.chooseSavePdfPath = [&](QQuickWindow*, const QString& base, const QImage&) {
                 ++pdfPickerCalls;
                 pdfBaseArg = base;
-                return pdfReturn;
+                return PictureTarget {pdfReturn};
             };
-            pdfHooks.save = [&](const QImage&, const QString& path) {
+            pdfHooks.save = [&](const QImage&, const PictureTarget& target) {
+                const auto& path = target.path;
                 ++saveOtherCalls;
                 savedOtherPath = path;
             };
@@ -1726,6 +1956,124 @@ private slots:
         rig.editor.mouseReleased(q2.x(), q2.y(), Qt::LeftButton);
         QVERIFY(rig.editor.isOpen()); // not dismissed as a PinEdit tap
         QCOMPARE(annot::itemBox(rig.editor.model()->document().items.last()), QRect(60, 55, 61, 51));
+    }
+
+    // Tool memory in CaptureEditor (#850): shares [Capture] KeepTool and LastTool with captures.
+    void lastToolRememberedAndRestored()
+    {
+        Rig rig(QSize(300, 200), false);
+        auto pin = [&] {
+            CaptureEditor::PinTarget target;
+            target.image = rig.base;
+            target.picture = QRect(400, 300, 300, 200);
+            target.zoom = 1.0;
+            target.alive = [] { return true; };
+            target.setShown = [](bool) {};
+            target.replace = [](const QImage&, const QByteArray&) {};
+            return target;
+        };
+
+        // Default (keepTool off): opens in select mode, still records tools picked for next time.
+        QVERIFY(rig.editor.openPin(pin()));
+        QCOMPARE(rig.editor.model()->tool(), -1);
+        rig.editor.model()->setTool(rig.toolIndex(Kind::Pen));
+        rig.editor.model()->setTool(rig.toolIndex(Kind::Arrow));
+        rig.editor.model()->setErasing(true); // eraser never replaces the remembered drawing tool
+        rig.editor.close();
+        QCOMPARE(rig.calls.lastTools.size(), qsizetype(1));
+        QCOMPARE(rig.lastTools, (QStringList {u"arrow"_s, u"pen"_s}));
+
+        // keepTool on: pin and ordinary editor both open with the last tool already in hand.
+        rig.editor.setKeepTool(true);
+        QVERIFY(rig.editor.openPin(pin()));
+        QCOMPARE(rig.editor.model()->tool(), rig.toolIndex(Kind::Arrow));
+        // Closing untouched does not write lastTools again.
+        rig.editor.close();
+        QCOMPARE(rig.calls.lastTools.size(), qsizetype(1));
+
+        // Unknown and duplicate entries are skipped; the first known tool is armed.
+        rig.lastTools = {u"not-a-tool"_s, u"rect"_s, u"rect"_s, u"text"_s};
+        QVERIFY(rig.editor.openImage(rig.base));
+        QCOMPARE(rig.editor.model()->tool(), rig.toolIndex(Kind::Rect));
+        // Switching tools and opening another picture flushes the change and arms the new tool there.
+        rig.editor.model()->setTool(rig.toolIndex(Kind::Number));
+        QVERIFY(rig.editor.openPin(pin()));
+        QCOMPARE(rig.editor.model()->tool(), rig.toolIndex(Kind::Number));
+        QCOMPARE(rig.lastTools.value(0), u"number"_s);
+        rig.editor.close();
+    }
+
+    // An auto-armed tool untouched does not cost an extra Esc (#850, matching CaptureSession).
+    void keepToolEscapeAndRightClick()
+    {
+        Rig rig(QSize(400, 300), true);
+        rig.lastTools = {u"pen"_s};
+        rig.editor.setKeepTool(true);
+        auto pin = [&] {
+            CaptureEditor::PinTarget target;
+            target.image = rig.base;
+            target.picture = QRect(400, 300, 400, 300);
+            target.zoom = 1.0;
+            target.alive = [] { return true; };
+            target.setShown = [](bool) {};
+            target.replace = [](const QImage&, const QByteArray&) {};
+            return target;
+        };
+
+        // Pin mode, untouched: one Esc closes directly.
+        QVERIFY(rig.editor.openPin(pin()));
+        QCOMPARE(rig.editor.model()->tool(), rig.toolIndex(Kind::Pen));
+        QVERIFY(rig.editor.keyPressed(Qt::Key_Escape, 0));
+        QVERIFY(!rig.editor.isOpen());
+
+        // Normal window, untouched: one Esc closes directly too.
+        QVERIFY(rig.editor.openHistory(1));
+        QCOMPARE(rig.editor.model()->tool(), rig.toolIndex(Kind::Pen));
+        QVERIFY(rig.editor.keyPressed(Qt::Key_Escape, 0));
+        QVERIFY(!rig.editor.isOpen());
+
+        // Once drawn with the armed tool, Esc steps back: puts the tool down first, then closes.
+        QVERIFY(rig.editor.openPin(pin()));
+        rig.drag(QPoint(50, 50), QPoint(120, 90));
+        QVERIFY(rig.editor.model()->modified());
+        QVERIFY(rig.editor.keyPressed(Qt::Key_Escape, 0));
+        QVERIFY(rig.editor.isOpen());
+        QCOMPARE(rig.editor.model()->tool(), -1);
+        QVERIFY(rig.editor.keyPressed(Qt::Key_Escape, 0));
+        QVERIFY(!rig.editor.isOpen());
+
+        // Manually switching to another tool disarms the shortcut: Esc puts that tool down first.
+        QVERIFY(rig.editor.openPin(pin()));
+        rig.editor.model()->setTool(rig.toolIndex(Kind::Rect));
+        QVERIFY(rig.editor.keyPressed(Qt::Key_Escape, 0));
+        QVERIFY(rig.editor.isOpen());
+        QCOMPARE(rig.editor.model()->tool(), -1);
+        QVERIFY(rig.editor.keyPressed(Qt::Key_Escape, 0));
+        QVERIFY(!rig.editor.isOpen());
+        QCOMPARE(rig.lastTools.value(0), u"rect"_s);
+
+        // Right-click puts an auto-armed tool down without closing, keeping the remembered tool.
+        QVERIFY(rig.editor.openPin(pin()));
+        QCOMPARE(rig.editor.model()->tool(), rig.toolIndex(Kind::Rect));
+        const QPointF p = rig.at(QPoint(200, 150));
+        rig.editor.mousePressed(p.x(), p.y(), Qt::RightButton, 0);
+        rig.editor.mouseReleased(p.x(), p.y(), Qt::RightButton);
+        QVERIFY(rig.editor.isOpen());
+        QCOMPARE(rig.editor.model()->tool(), -1);
+        rig.editor.close();
+        QCOMPARE(rig.lastTools.value(0), u"rect"_s);
+
+        // Selecting an existing annotation while a tool is armed: first Esc deselects, second closes.
+        QVERIFY(rig.editor.openHistory(1));
+        QCOMPARE(rig.editor.model()->tool(), rig.toolIndex(Kind::Rect));
+        rig.click(QPoint(95, 60)); // middle of the arrow in arrowProject(base)
+        QCOMPARE(rig.editor.model()->selectedCount(), 1);
+        QVERIFY(!rig.editor.model()->modified());
+        QVERIFY(rig.editor.keyPressed(Qt::Key_Escape, 0));
+        QVERIFY(rig.editor.isOpen());
+        QCOMPARE(rig.editor.model()->selectedCount(), 0);
+        QVERIFY(rig.editor.keyPressed(Qt::Key_Escape, 0));
+        QVERIFY(!rig.editor.isOpen());
     }
 };
 

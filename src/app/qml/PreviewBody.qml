@@ -19,6 +19,7 @@ Item {
     required property FilePreview preview
     required property real dpr
     property int padding: 16
+    property real resizeMargin: 0
 
     function onPixel(v) { return Math.round(v * dpr) / dpr }
     function scrollList(view, action, lineStep) {
@@ -50,11 +51,64 @@ Item {
 
     clip: true
 
-    // Tracks pointer over text/Markdown so Ctrl+A in the launcher or clipboard
-    // selects preview text instead of result rows (GitHub #755).
+    Loader {
+        anchors.fill: parent
+        anchors.margins: 8
+        active: body.preview.kind === FilePreview.Table
+        sourceComponent: Item {
+            ListView {
+                id: sheets
+                width: parent.width
+                height: visible ? 28 : 0
+                visible: count > 1
+                orientation: ListView.Horizontal
+                clip: true
+                spacing: 4
+                model: body.preview.sheetNames
+                RowWheel { view: sheets }
+                delegate: ContentChip {
+                    required property int index
+                    required property string modelData
+                    objectName: "previewSheet" + index
+                    text: modelData
+                    maximumWidth: Math.min(280, sheets.width)
+                    checked: grid.tableModel.activeSheet === index
+                    checkable: false
+                    focusPolicy: Qt.NoFocus
+                    onClicked: if (!checked) body.preview.showSheet(index)
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.checked: checked
+                }
+            }
+            ContentTableView {
+                id: grid
+                objectName: "previewTable"
+                anchors.fill: parent
+                anchors.topMargin: sheets.visible ? sheets.height + 6 : 0
+                preview: body.preview
+                textView: true
+                dpr: body.dpr
+            }
+            Connections {
+                target: body.preview
+                function onScrollRequested(action) {
+                    const view = grid.view
+                    if (action === FilePreview.LineLeft || action === FilePreview.LineRight) {
+                        const dx = (action === FilePreview.LineLeft ? -1 : 1) * Math.max(40, Math.round(view.width * 0.15))
+                        view.contentX = Math.max(0, Math.min(view.contentWidth - view.width, view.contentX + dx))
+                    } else {
+                        body.scrollList(view, action, grid.rowHeight * 3)
+                    }
+                }
+            }
+        }
+    }
+
+    // Tracks pointer over text/Markdown/hex so Ctrl+A in the launcher or clipboard
+    // selects preview text instead of result rows (GitHub #755, #895).
     HoverHandler {
         id: textHover
-        enabled: lines.shown || markdown.shown
+        enabled: lines.shown || markdown.shown || hex.shown
         onHoveredChanged: body.preview.setPointerInText(enabled && hovered)
         onEnabledChanged: body.preview.setPointerInText(enabled && hovered)
     }
@@ -207,6 +261,7 @@ Item {
         dpr: body.dpr
         flickable: picture
         anchors.right: parent.right
+        anchors.rightMargin: body.resizeMargin
         anchors.top: parent.top
         anchors.bottom: parent.bottom
     }
@@ -397,6 +452,14 @@ Item {
         anchors.fill: lines
         acceptedButtons: Qt.LeftButton
         cursorShape: Qt.IBeamCursor
+
+        ListWheelScroll {
+            view: lines
+            lineHeight: Math.max(18, lineFont.font.pixelSize + 6)
+            logicalPixelSteps: true
+            animate: SystemTheme.animations
+        }
+
         function extend() {
             const at = lines.pointAt(lastX, lastY)
             if (at)
@@ -445,8 +508,468 @@ Item {
         visible: lines.shown && lines.contentHeight > lines.height // none when it all fits
         flickable: lines
         anchors.right: parent.right
+        anchors.rightMargin: body.resizeMargin
         anchors.top: lines.top
         anchors.bottom: lines.bottom
+    }
+
+    // Read-only hex dump for binary files (GitHub #895): offset + grouped hex
+    // bytes + printable ASCII in a virtualized list. Auto-switches from 16 to 8
+    // bytes/row in narrow windows so columns stay aligned with no wrapping or
+    // horizontal clipping at any DPI scale or UI size.
+    Item {
+        id: hex
+        objectName: "previewHexView"
+        readonly property bool shown: body.preview.kind === FilePreview.Hex
+        readonly property int sidePad: width < 420 ? 12 : body.padding
+        readonly property real rightReserve: Math.max(sidePad, body.resizeMargin + 16)
+        readonly property real usableWidth: Math.max(0, width - sidePad - rightReserve)
+        readonly property int targetBytes: usableWidth >= hexSample16.advanceWidth ? 16 : 8
+        // Keep font size even so 150% DPI renders crisp whole physical pixels.
+        readonly property int fontSize: targetBytes === 8 && usableWidth < hexSample8.advanceWidth && Theme.uiCaption > 12
+            ? 12 : Theme.uiCaption
+        readonly property real rowHeight: body.onPixel(Math.max(hexSampleRow.implicitHeight, fontSize + 6))
+        readonly property list<color> hexColors: [Theme.faint, Theme.subtext]
+
+        function syncColumns() {
+            if (shown && width > 0)
+                body.preview.hexRows.bytesPerRow = targetBytes
+        }
+
+        visible: shown
+        anchors.fill: parent
+        Accessible.role: Accessible.Pane
+        Accessible.name: qsTr("十六进制预览")
+        onShownChanged: syncColumns()
+        onTargetBytesChanged: syncColumns()
+        onWidthChanged: syncColumns()
+        Component.onCompleted: syncColumns()
+
+        Text {
+            id: hexBaseFont
+            visible: false
+            font.family: "Consolas"
+            font.pixelSize: Theme.uiCaption
+        }
+        Text {
+            id: hexFont
+            visible: false
+            font.family: "Consolas"
+            font.pixelSize: hex.fontSize
+            font.contextFontMerging: true
+        }
+        Text {
+            id: hexSampleRow
+            visible: false
+            font: hexFont.font
+            text: "00000000"
+        }
+        TextMetrics {
+            id: hexSample16
+            font: hexBaseFont.font
+            text: "00000000  00 01 02 03 04 05 06 07  08 09 0A 0B 0C 0D 0E 0F  0123456789ABCDEF"
+        }
+        TextMetrics {
+            id: hexSample8
+            font: hexBaseFont.font
+            text: "00000000  00 01 02 03  04 05 06 07  01234567"
+        }
+        TextMetrics {
+            id: hexOffsetCol
+            font: hexFont.font
+            text: "00000000"
+        }
+        TextMetrics {
+            id: hexBytesStart
+            font: hexFont.font
+            text: "00000000  "
+        }
+        TextMetrics {
+            id: hexAsciiStart
+            font: hexFont.font
+            text: "00000000  " + body.preview.hexRows.hexHeader + "  "
+        }
+
+        Item {
+            id: hexHead
+            objectName: "previewHexHeader"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            height: body.onPixel(Math.max(28, hexOffsetLabel.implicitHeight + 12))
+            Accessible.role: Accessible.Grouping
+
+            Text {
+                id: hexOffsetLabel
+                objectName: "previewHexOffsetHeader"
+                x: hex.sidePad
+                y: body.onPixel((parent.height - height) / 2)
+                width: hexOffsetCol.advanceWidth + 4
+                text: qsTr("偏移")
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                color: Theme.faint
+                font: hexFont.font
+            }
+            Text {
+                id: hexBytesLabel
+                objectName: "previewHexBytesHeader"
+                x: hex.sidePad + hexBytesStart.advanceWidth
+                y: body.onPixel((parent.height - height) / 2)
+                text: body.preview.hexRows.hexHeader
+                textFormat: Text.PlainText
+                color: Theme.faint
+                font: hexFont.font
+            }
+            Text {
+                id: hexAsciiLabel
+                objectName: "previewHexAsciiHeader"
+                x: hex.sidePad + hexAsciiStart.advanceWidth
+                y: body.onPixel((parent.height - height) / 2)
+                width: Math.max(0, parent.width - x - hex.sidePad)
+                text: "ASCII"
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                color: Theme.faint
+                font: hexFont.font
+            }
+            Hook {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: Theme.edge(body.dpr)
+                part: Theme.separator
+                dpr: body.dpr
+            }
+        }
+
+        ListView {
+            id: hexList
+            objectName: "previewHexRows"
+            property int anchorRow: 0
+            property int anchorPos: 0
+            property int focusRow: 0
+            property int focusPos: 0
+            readonly property bool backwards: focusRow < anchorRow || (focusRow === anchorRow && focusPos < anchorPos)
+            readonly property int fromRow: backwards ? focusRow : anchorRow
+            readonly property int fromPos: backwards ? focusPos : anchorPos
+            readonly property int toRow: backwards ? anchorRow : focusRow
+            readonly property int toPos: backwards ? anchorPos : focusPos
+
+            function pick(aRow: int, aPos: int, fRow: int, fPos: int) {
+                anchorRow = aRow
+                anchorPos = aPos
+                focusRow = fRow
+                focusPos = fPos
+                body.preview.setSelection(fromRow, fromPos, toRow, toPos)
+            }
+            function pointAt(x: real, y: real): var {
+                if (count === 0)
+                    return null
+                const row = indexAt(1, contentY + Math.max(0, Math.min(height - 1, y)))
+                if (row < 0)
+                    return {row: count - 1, pos: itemAtIndex(count - 1)?.length ?? 0}
+                const item = itemAtIndex(row)
+                if (!item)
+                    return null
+                return {row: row, pos: y < 0 ? 0 : y >= height ? item.length : item.positionAt(x, y)}
+            }
+
+            anchors.top: hexHead.bottom
+            anchors.topMargin: 4
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 6
+            clip: true
+            model: hex.shown ? body.preview.hexRows : null
+            boundsBehavior: Flickable.StopAtBounds
+            reuseItems: true
+            Accessible.role: Accessible.List
+            Accessible.name: qsTr("十六进制内容")
+
+            Connections {
+                target: body.preview
+                function onContentChanged() {
+                    hexList.pick(0, 0, 0, 0)
+                    if (hex.shown)
+                        hexList.positionViewAtBeginning()
+                }
+                function onSelectAllRequested() {
+                    if (hex.shown && hexList.count > 0) {
+                        const last = hexList.count - 1
+                        hexList.pick(0, 0, last, body.preview.hexRowAt(last).length)
+                    }
+                }
+                function onScrollRequested(action) {
+                    if (hex.shown)
+                        body.scrollList(hexList, action, hex.rowHeight * 3)
+                }
+            }
+            Connections {
+                target: body.preview.hexRows
+                function onLayoutChanged() { hexList.pick(0, 0, 0, 0) }
+            }
+
+            delegate: Item {
+                id: hexRow
+                required property int index
+                readonly property int rev: body.preview.revision
+                readonly property int bpr: body.preview.hexRows.bytesPerRow
+                readonly property string content: (rev, bpr, body.preview.hexRowAt(index))
+                readonly property int length: hexRowText.length
+                readonly property bool inPick: (hexList.fromRow !== hexList.toRow || hexList.fromPos !== hexList.toPos)
+                    && index >= hexList.fromRow && index <= hexList.toRow
+                readonly property int pickFrom: inPick && index === hexList.fromRow ? hexList.fromPos : 0
+                readonly property int pickTo: !inPick ? 0 : index === hexList.toRow ? hexList.toPos : hexRowText.length
+
+                width: hexList.width
+                height: hex.rowHeight
+                Accessible.role: Accessible.ListItem
+                Accessible.name: content
+
+                function positionAt(x: real, y: real): int {
+                    const p = hexList.mapToItem(hexRowText, x, y)
+                    return hexRowText.positionAt(Math.max(0, Math.min(hexRowText.width, p.x)),
+                                                 Math.max(0, Math.min(hexRowText.height, p.y)))
+                }
+                function wordAt(position: int): var {
+                    hexRowText.cursorPosition = position
+                    hexRowText.selectWord()
+                    return {from: hexRowText.selectionStart, to: hexRowText.selectionEnd}
+                }
+                function showPick() { hexRowText.select(pickFrom, pickTo) }
+                onPickFromChanged: showPick()
+                onPickToChanged: showPick()
+                Component.onCompleted: showPick()
+                ListView.onReused: showPick()
+
+                TextEdit {
+                    id: hexRowText
+                    x: hex.sidePad
+                    y: body.onPixel((parent.height - height) / 2)
+                    width: Math.max(1, hexList.width - hex.sidePad - hex.rightReserve)
+                    text: hexRow.content
+                    textFormat: TextEdit.PlainText
+                    wrapMode: TextEdit.NoWrap
+                    readOnly: true
+                    activeFocusOnPress: false
+                    persistentSelection: true
+                    selectionColor: Theme.textSelection
+                    selectedTextColor: Theme.text
+                    color: Theme.text
+                    font: hexFont.font
+                }
+                LineHighlighter {
+                    textDocument: hexRowText.textDocument
+                    spans: (hexRow.rev, hexRow.bpr, body.preview.hexSpansAt(hexRow.index))
+                    colors: hex.hexColors
+                    basePixelSize: hexFont.font.pixelSize
+                }
+            }
+        }
+        MouseArea {
+            id: hexPicker
+            objectName: "previewHexPicker"
+            property real lastX: 0
+            property real lastY: 0
+            visible: hex.shown
+            anchors.fill: hexList
+            acceptedButtons: Qt.LeftButton
+            cursorShape: Qt.IBeamCursor
+
+            ListWheelScroll {
+                view: hexList
+                lineHeight: hex.rowHeight
+                snapRows: true
+                animate: SystemTheme.animations
+            }
+
+            function extend() {
+                const at = hexList.pointAt(lastX, lastY)
+                if (at)
+                    hexList.pick(hexList.anchorRow, hexList.anchorPos, at.row, at.pos)
+            }
+            onPressed: (mouse) => {
+                if (mouse.source !== Qt.MouseEventNotSynthesized) {
+                    mouse.accepted = false
+                    return
+                }
+                body.preview.markTextInteracted()
+                const at = hexList.pointAt(mouse.x, mouse.y)
+                if (at)
+                    hexList.pick(at.row, at.pos, at.row, at.pos)
+            }
+            onPositionChanged: (mouse) => {
+                if (!pressed)
+                    return
+                lastX = mouse.x
+                lastY = mouse.y
+                extend()
+            }
+            onDoubleClicked: (mouse) => {
+                const at = hexList.pointAt(mouse.x, mouse.y)
+                const item = at ? hexList.itemAtIndex(at.row) : null
+                if (item) {
+                    const word = item.wordAt(at.pos)
+                    hexList.pick(at.row, word.from, at.row, word.to)
+                }
+            }
+            Timer {
+                interval: 30
+                repeat: true
+                running: hexPicker.pressed && (hexPicker.lastY < 0 || hexPicker.lastY > hexPicker.height)
+                onTriggered: {
+                    const step = Math.min(60, 4 + Math.abs(hexPicker.lastY < 0 ? hexPicker.lastY : hexPicker.lastY - hexPicker.height) / 4)
+                    hexList.contentY = Math.max(hexList.originY, Math.min(hexList.originY + hexList.contentHeight - hexList.height,
+                                                                          hexList.contentY + (hexPicker.lastY < 0 ? -step : step)))
+                    hexPicker.extend()
+                }
+            }
+        }
+        ListScrollBar {
+            objectName: "previewHexBar"
+            dpr: body.dpr
+            visible: hex.shown && hexList.contentHeight > hexList.height
+            flickable: hexList
+            anchors.right: parent.right
+            anchors.rightMargin: body.resizeMargin
+            anchors.top: hexList.top
+            anchors.bottom: hexList.bottom
+        }
+    }
+
+    // Left heading-outline sidebar for Markdown documents with >= 2 headings (GitHub #843).
+    readonly property bool showMarkdownOutline: markdown.shown && body.preview.markdownOutline
+        && body.preview.markdownHeadings.length >= 2 && body.width >= 560
+    readonly property int markdownOutlineWidth: 192 // multiple of 4: whole device pixels at 100/125/150/175 %
+
+    Item {
+        id: mdOutlineRail
+        objectName: "previewMarkdownOutline"
+        visible: body.showMarkdownOutline
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: why.visible ? why.top : parent.bottom
+        width: visible ? body.markdownOutlineWidth : 0
+        clip: true
+        Accessible.role: Accessible.Pane
+        Accessible.name: qsTr("文档目录")
+
+        Rectangle {
+            anchors.fill: parent
+            color: Theme.layer
+            opacity: Theme.backdrop && SystemTheme.materials ? 0.6 : 1
+        }
+
+        Text {
+            id: mdOutlineHeader
+            x: 12
+            y: 10
+            width: parent.width - 24
+            text: qsTr("目录")
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            color: Theme.faint
+            font.pixelSize: Theme.uiSmall
+            font.weight: Theme.fontStrong
+        }
+
+        ListView {
+            id: mdOutlineList
+            objectName: "previewMarkdownOutlineList"
+            anchors.left: parent.left
+            anchors.right: mdOutlineRule.left
+            anchors.top: mdOutlineHeader.bottom
+            anchors.topMargin: 6
+            anchors.bottom: parent.bottom
+            bottomMargin: 8
+            spacing: 2
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            model: body.showMarkdownOutline ? body.preview.markdownHeadings : []
+            Accessible.role: Accessible.List
+            Accessible.name: qsTr("文档目录")
+
+            ListWheelScroll {
+                view: mdOutlineList
+                logicalPixelSteps: true
+                animate: SystemTheme.animations
+            }
+
+            delegate: Item {
+                id: headingItem
+                objectName: "previewMarkdownHeading"
+                required property int index
+                required property var modelData
+                readonly property bool current: markdown.currentHeading === index
+                readonly property real indentPx: 10 + (modelData.indent ?? 0) * 10
+
+                function jump() {
+                    markdown.cancelFlick()
+                    markdown.currentHeading = index
+                    markdown.positionViewAtIndex(modelData.block, ListView.Beginning)
+                }
+
+                width: mdOutlineList.width
+                height: Math.max(26, headingLabel.implicitHeight + 10)
+                Accessible.role: Accessible.ListItem
+                Accessible.name: modelData.title ?? ""
+                Accessible.onPressAction: jump()
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.leftMargin: 6
+                    anchors.rightMargin: 6
+                    radius: Theme.smallControlRadius
+                    color: headingItem.current ? Theme.selection : headingArea.containsMouse ? Theme.hover : "transparent"
+                }
+
+                Text {
+                    id: headingLabel
+                    anchors.left: parent.left
+                    anchors.leftMargin: headingItem.indentPx + 4
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: headingItem.modelData.title ?? ""
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: headingItem.current ? Theme.accent : (headingItem.modelData.indent ?? 0) === 0 ? Theme.text : Theme.subtext
+                    font.pixelSize: Theme.uiCaption
+                    font.weight: headingItem.current || (headingItem.modelData.indent ?? 0) === 0 ? Theme.fontStrong : Font.Normal
+                    font.contextFontMerging: true
+                }
+
+                MouseArea {
+                    id: headingArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: headingItem.jump()
+                }
+            }
+        }
+
+        ListScrollBar {
+            objectName: "previewMarkdownOutlineBar"
+            dpr: body.dpr
+            visible: body.showMarkdownOutline && mdOutlineList.contentHeight > mdOutlineList.height
+            flickable: mdOutlineList
+            anchors.right: mdOutlineRule.left
+            anchors.top: mdOutlineList.top
+            anchors.bottom: mdOutlineList.bottom
+        }
+
+        Hook {
+            id: mdOutlineRule
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: Theme.edge(body.dpr)
+            part: Theme.separator
+            orientation: Qt.Vertical
+            dpr: body.dpr
+        }
     }
 
     // A Markdown file laid out as virtualized blocks (GitHub #691): parsed off
@@ -457,6 +980,31 @@ Item {
         objectName: "previewMarkdown"
         readonly property bool shown: body.preview.markdownRendered
         readonly property real ruleWidth: Theme.edge(body.dpr)
+        property int currentHeading: 0
+
+        function syncCurrentHeading() {
+            if (!body.showMarkdownOutline || count === 0)
+                return
+            const headings = body.preview.markdownHeadings
+            if (headings.length === 0)
+                return
+            const topBlock = indexAt(body.padding + 1, contentY + 24)
+            if (topBlock < 0)
+                return
+            let active = 0
+            for (let i = 0; i < headings.length; ++i) {
+                if (headings[i].block <= topBlock)
+                    active = i
+                else
+                    break
+            }
+            if (currentHeading !== active) {
+                currentHeading = active
+                mdOutlineList.positionViewAtIndex(active, ListView.Contain)
+            }
+        }
+        onContentYChanged: syncCurrentHeading()
+
         // Cross-block selection: anchor/focus block index and character position.
         property int anchorBlock: 0
         property int anchorPos: 0
@@ -536,7 +1084,10 @@ Item {
         }
 
         visible: shown
-        anchors.fill: parent
+        anchors.left: mdOutlineRail.right
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
         anchors.topMargin: 8
         anchors.bottomMargin: why.visible ? why.height : 8
         clip: true
@@ -550,6 +1101,7 @@ Item {
             target: body.preview
             function onContentChanged() {
                 markdown.contentY = 0
+                markdown.currentHeading = 0
                 markdown.clearPick()
             }
             function onSelectAllRequested() {
@@ -721,6 +1273,12 @@ Item {
                     font.pixelSize: Theme.uiCaption + 1
                     font.contextFontMerging: true
                 }
+                LineHighlighter {
+                    textDocument: codeText.textDocument
+                    spans: mdBlock.blockKind === 1 ? (mdBlock.rev, body.preview.markdownBlockSpans(mdBlock.index)) : []
+                    colors: lines.syntaxColors
+                    basePixelSize: codeText.font.pixelSize
+                }
             }
 
             // Kind 2: Standalone local image (decoded asynchronously, zero GUI-thread disk I/O)
@@ -842,6 +1400,7 @@ Item {
         visible: markdown.shown && markdown.contentHeight > markdown.height
         flickable: markdown
         anchors.right: parent.right
+        anchors.rightMargin: body.resizeMargin
         anchors.top: markdown.top
         anchors.bottom: markdown.bottom
     }
@@ -888,6 +1447,28 @@ Item {
                 color: Theme.subtext
                 font.pixelSize: Theme.uiCaption
             }
+            Row {
+                id: folderPictures
+                objectName: "folderPictures"
+                width: parent.width
+                spacing: 6
+                readonly property int side: Math.max(1, Math.min(96, Math.floor((width - (samples.count - 1) * spacing)
+                    / Math.max(1, samples.count)), Math.floor(archive.height / 4)))
+                Repeater {
+                    id: samples
+                    model: archive.shown ? body.preview.folderThumbnails : []
+                    delegate: Image {
+                        required property string modelData
+                        width: folderPictures.side
+                        height: width
+                        source: modelData
+                        sourceSize: Qt.size(96, 96)
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true
+                        visible: status === Image.Ready && implicitWidth > 0
+                    }
+                }
+            }
         }
         Hook {
             id: archiveRule
@@ -913,6 +1494,13 @@ Item {
             model: archive.shown ? body.preview.archiveRows : null
             boundsBehavior: Flickable.StopAtBounds
             reuseItems: true
+
+            ListWheelScroll {
+                view: archiveList
+                lineHeight: archive.rowHeight
+                snapRows: true
+                animate: SystemTheme.animations
+            }
 
             Connections {
                 target: body.preview
@@ -978,7 +1566,7 @@ Item {
                 Text {
                     id: sizeText
                     anchors.right: parent.right
-                    anchors.rightMargin: body.padding
+                    anchors.rightMargin: archiveScroll.visible ? Math.max(body.padding, body.resizeMargin + archiveScroll.width + 4) : body.padding
                     anchors.verticalCenter: parent.verticalCenter
                     text: row.folder && row.items.length > 0 ? (row.size.length > 0 ? row.items + "  ·  " + row.size : row.items) : row.size
                     textFormat: Text.PlainText
@@ -1012,10 +1600,12 @@ Item {
             }
         }
         ListScrollBar {
+            id: archiveScroll
             dpr: body.dpr
             visible: archive.shown && !archivePicture.shown && archiveList.contentHeight > archiveList.height
             flickable: archiveList
             anchors.right: parent.right
+            anchors.rightMargin: body.resizeMargin
             anchors.top: archiveList.top
             anchors.bottom: archiveList.bottom
         }
@@ -1171,6 +1761,7 @@ Item {
         anchors.fill: parent
         preview: body.preview
         dpr: body.dpr
+        resizeMargin: body.resizeMargin
 
         Connections {
             target: pdf.shown ? body.preview : null
@@ -1268,10 +1859,14 @@ Item {
         readonly property bool showRetry: body.preview.plain === FilePreview.FromInternet || body.preview.plain === FilePreview.HandlerFailed
         readonly property bool showDiagnostics: body.preview.plain === FilePreview.HandlerFailed && body.preview.canExportDiagnostics
         readonly property bool hasButtons: showRetry || showDiagnostics
+        readonly property real buttonsRowWidth: (showDiagnostics ? diagnosticsButton.implicitWidth : 0)
+            + (showRetry ? formatButton.implicitWidth : 0)
+            + (showDiagnostics && showRetry ? 4 : 0)
+        readonly property bool buttonsWrap: hasButtons && buttonsRowWidth > width - 16
         readonly property real inlineRoom: hasButtons
-            ? width - body.padding - 12 - whyButtons.width - 8
+            ? width - body.padding - 12 - buttonsRowWidth - 8
             : width - 2 * body.padding
-        readonly property bool stacked: hasButtons && reasonMetrics.width > inlineRoom && inlineRoom < 280
+        readonly property bool stacked: hasButtons && (buttonsWrap || (reasonMetrics.width > inlineRoom && inlineRoom < 280))
         height: visible ? (stacked ? reason.implicitHeight + whyButtons.height + 20 : Math.max(44, reason.implicitHeight + 16)) : 0
 
         Hook {
@@ -1297,15 +1892,17 @@ Item {
                     ? (body.preview.diagnosticsNotice.length > 0 ? body.preview.diagnosticsNotice
                        : body.preview.plainNote.length > 0 ? body.preview.plainNote
                        : qsTr("预览程序没能打开它"))
+                : body.preview.plainNote.length > 0 ? body.preview.plainNote
                 : qsTr("电脑上没有它的预览程序，不能按原样显示（Word、Excel、PowerPoint 文件要装 Microsoft Office 或较新的 WPS Office）")
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             color: Theme.subtext
             font.pixelSize: Theme.uiCaption
         }
-        Row {
+        Flow {
             id: whyButtons
             visible: why.hasButtons
+            width: why.buttonsWrap ? Math.max(0, why.width - 16) : why.buttonsRowWidth
             anchors.right: parent.right
             anchors.rightMargin: 8
             anchors.bottom: parent.bottom

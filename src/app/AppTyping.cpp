@@ -878,13 +878,22 @@ void App::folderTyped(HWND root, HWND tab, TypingIn in, std::uint64_t request)
         std::optional<std::wstring> place;
         RECT list {};
         bool notFileList = false;
+        filemanager::ArkeTypingOutcome arkeOutcome;
+        bool recordArkeSkip = false;
         if (in == TypingIn::OneCommander || in == TypingIn::Arke) {
             // What has its keyboard first: typed in its sidebar or on a
             // toolbar, the keys are its (and the next ones, TypeToSearch).
-            const auto typing = in == TypingIn::Arke ? filemanager::arkeTyping(root) : filemanager::oneCommanderTyping(root);
+            const auto typing = in == TypingIn::Arke ? filemanager::arkeTyping(root, &arkeOutcome)
+                                                     : filemanager::oneCommanderTyping(root);
             if (typing) {
                 place = typing->folder;
                 list = typing->list;
+            } else if (in == TypingIn::Arke) {
+                // Only engage the 2 s elsewhere cooldown when UIA confirmed
+                // focus is on another Arke control (Edit, sidebar, menu...),
+                // not on transient cold-UIA or IPC misses (#856).
+                notFileList = arkeOutcome.elsewhere;
+                recordArkeSkip = true;
             } else {
                 notFileList = true;
             }
@@ -896,14 +905,38 @@ void App::folderTyped(HWND root, HWND tab, TypingIn in, std::uint64_t request)
         } else {
             place = filemanager::explorerPlace(tab);
         }
-        const QString folder = QString::fromStdWString(place.value_or({}));
+        const QString folder = QString::fromStdWString(place.value_or(std::wstring()));
         const bool known = place.has_value(); // with no folder: This PC and the like, the whole PC is searched (#82, #329)
-        qInfo().noquote() << typingManager(in) << "typing:"
-                          << (notFileList ? u"not in a file list, %1 ms"_s.arg(clock.elapsed())
-                                          : u"folder \"%1\"%2 %3 ms"_s.arg(folder, known ? QString() : u" (none)"_s).arg(clock.elapsed()));
+        const qint64 elapsedMs = clock.elapsed();
+        if (recordArkeSkip) {
+            qInfo().noquote() << u"arke typing skipped (%1, type=%2, attempts=%3, elsewhere=%4, %5 ms)"_s
+                                     .arg(QString::fromLatin1(arkeOutcome.why))
+                                     .arg(arkeOutcome.controlType)
+                                     .arg(arkeOutcome.attempts)
+                                     .arg(arkeOutcome.elsewhere ? u"true"_s : u"false"_s)
+                                     .arg(elapsedMs);
+        } else {
+            qInfo().noquote() << typingManager(in) << "typing:"
+                              << (notFileList ? u"not in a file list, %1 ms"_s.arg(elapsedMs)
+                                              : u"folder \"%1\"%2 %3 ms"_s.arg(folder, known ? QString() : u" (none)"_s).arg(elapsedMs));
+        }
         QMetaObject::invokeMethod(
             this,
-            [this, root, tab, in, request, known, folder, list, notFileList] {
+            [this, root, tab, in, request, known, folder, list, notFileList, recordArkeSkip, arkeOutcome, elapsedMs] {
+                if (recordArkeSkip) {
+                    const QString why = QString::fromLatin1(arkeOutcome.why);
+                    if (!m_arkeTypingSkipped.contains(why)) {
+                        m_arkeTypingSkipped.insert(why);
+                        diagnostics::record(u"arke-typing-skipped"_s,
+                            {{u"why"_s, why},
+                                {u"elsewhere"_s, arkeOutcome.elsewhere},
+                                {u"control_type"_s, static_cast<qint64>(arkeOutcome.controlType)},
+                                {u"attempts"_s, arkeOutcome.attempts},
+                                {u"folder_known"_s, arkeOutcome.folderKnown},
+                                {u"label_empty"_s, arkeOutcome.labelEmpty},
+                                {u"ms"_s, elapsedMs}});
+                    }
+                }
                 typingFolderKnown(root, tab, in, request, known, folder, list, notFileList);
             },
             Qt::QueuedConnection);
@@ -1104,7 +1137,7 @@ void App::cancelTypingSelection()
 void App::followTypingSelection()
 {
     cancelTypingSelection();
-    if (m_typingOrigin.tab && m_typingOrigin.in == TypingIn::Explorer)
+    if (m_typingOrigin.tab && !m_typingOrigin.shortcutManager && m_typingOrigin.in == TypingIn::Explorer)
         m_typingSelectionTimer.start();
 }
 
@@ -1112,8 +1145,8 @@ void App::placeSelectionMark(const std::optional<RECT>& bounds)
 {
     // Above the window typed in as a whole: Clover's, which holds Explorer's in a tab.
     const HWND over = m_typingOrigin.root && ::IsWindow(m_typingOrigin.root) ? ::GetAncestor(m_typingOrigin.root, GA_ROOT) : nullptr;
-    if (!over || !m_typingOrigin.tab || m_typingOrigin.in != TypingIn::Explorer || !launcherShown()
-        || !m_settings.explorerTypingFrame) {
+    if (!over || !m_typingOrigin.tab || m_typingOrigin.shortcutManager || m_typingOrigin.in != TypingIn::Explorer
+        || !launcherShown() || !m_settings.explorerTypingFrame) {
         hideSelectionMark();
         return;
     }
@@ -1131,7 +1164,7 @@ void App::placeSelectionMark(const std::optional<RECT>& bounds)
 void App::followSelectionMark()
 {
     const TypingOrigin origin = m_typingOrigin;
-    if (!origin.tab || origin.in != TypingIn::Explorer || !launcherShown() || !m_typingWorker
+    if (!origin.tab || origin.shortcutManager || origin.in != TypingIn::Explorer || !launcherShown() || !m_typingWorker
         || !m_settings.explorerTypingFrame) {
         hideSelectionMark();
         return;
@@ -1159,9 +1192,17 @@ void App::hideSelectionMark()
 
 bool App::revealInTypingTab(const QString& path)
 {
+    // When invoked by shortcut with openInOriginTab, navigate the originating
+    // file manager window regardless of the default file manager setting.
+    // A drive has nothing above it to select it in: open the drive there.
+    const QFileInfo info(path);
+    if (m_typingOrigin.shortcutManager) {
+        if (info.isRoot())
+            return openInTypingTab(QDir::toNativeSeparators(info.filePath()));
+        return openInTypingTab(QDir::toNativeSeparators(info.absolutePath()), QDir::toNativeSeparators(path));
+    }
     // Opus, OneCommander and Arke keep the originating pane. Explorer follows the
     // chosen manager. A drive has nothing above it to select it in.
-    const QFileInfo info(path);
     if ((m_typingOrigin.in == TypingIn::Explorer && shell::fileManager() != filemanager::Kind::Explorer) || info.isRoot())
         return false;
     return openInTypingTab(QDir::toNativeSeparators(info.absolutePath()), QDir::toNativeSeparators(path));
@@ -1175,17 +1216,39 @@ bool App::openInTypingTab(const QString& folder, const QString& select)
     if (!from.tab)
         return false;
     const HWND root = ::IsWindow(from.tab) ? folderview::frameOf(from.tab) : nullptr;
-    if (!root || root != from.root) {
+    DWORD pid = 0;
+    if (!root || root != from.root || (from.pid && (!::GetWindowThreadProcessId(root, &pid) || pid != from.pid))) {
         qWarning() << "Folder typing: the tab typed in is gone; the folder opens in a new window";
         return false;
+    }
+    if (!m_typingWorker)
+        m_typingWorker = std::make_unique<ComWorker>();
+    if (from.shortcutManager) {
+        const filemanager::Kind manager = *from.shortcutManager;
+        // Explorer and Opus /acmd need the originating window in front before
+        // navigating; other managers either activate on success or bring
+        // themselves forward (avoid flashing an unsupported peer before fallback).
+        if (manager == filemanager::Kind::Explorer || manager == filemanager::Kind::DirectoryOpus)
+            ::SetForegroundWindow(root);
+        else if (from.pid)
+            ::AllowSetForegroundWindow(from.pid);
+        m_typingWorker->post([from, manager, path = QDir::toNativeSeparators(folder), select = QDir::toNativeSeparators(select)] {
+            DWORD currentPid = 0;
+            if (::GetWindowThreadProcessId(from.root, &currentPid) && currentPid == from.pid
+                && filemanager::goToInWindow(manager, from.root, from.tab, path.toStdWString(), select.toStdWString()))
+                return;
+            if (select.isEmpty())
+                shell::open(path);
+            else
+                shell::reveal(select);
+        });
+        return true;
     }
     // Back to the front first (allowed: the launcher is in front), as Esc
     // does; the tab goes there on the worker that asks the file manager its folder,
     // which waits until it shows it: a key typed at once, asked behind it,
     // searches the new folder.
     ::SetForegroundWindow(root);
-    if (!m_typingWorker)
-        m_typingWorker = std::make_unique<ComWorker>();
     if (from.in == TypingIn::OneCommander || from.in == TypingIn::Arke) {
         // Its active pane, the one typed in (its focus moved nowhere since:
         // the launcher had it). A file is selected in its folder.

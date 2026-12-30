@@ -1386,10 +1386,16 @@ private slots:
     {
         const Text both {u"中"_s, u"en"_s};
         QCOMPARE(both.pick(u"zh"_s), u"中"_s);
+        QCOMPARE(both.pick(u"zh_TW"_s), u"中"_s);
         QCOMPARE(both.pick(u"en"_s), u"en"_s);
         QCOMPARE(both.pick(u"en-US"_s), u"en"_s);
         QCOMPARE((Text {u"中"_s, {}}).pick(u"en"_s), u"中"_s);
         QCOMPARE((Text {{}, u"en"_s}).pick(u"zh"_s), u"en"_s);
+        const Text all = Text::fromObject({{u"zh"_s, u"简体"_s}, {u"zh_TW"_s, u"繁體"_s}, {u"en"_s, u"en"_s}, {u"ru"_s, u"ru"_s}});
+        QCOMPARE(all.pick(u"zh_TW"_s), u"繁體"_s);
+        QCOMPARE(all.pick(u"zh-Hant"_s), u"繁體"_s);
+        QCOMPARE(all.pick(u"zh"_s), u"简体"_s);
+        QCOMPARE(Text::fromObject({{u"zh-Hant"_s, u"正體"_s}}).pick(u"zh_TW"_s), u"正體"_s);
     }
 
     void versionCompare()
@@ -1976,8 +1982,11 @@ private slots:
         QVERIFY(f.host->query(u"ssh fuwu"_s, Scope::All, 6));
         QCOMPARE(f.finalFor(6)->items.size(), 1);
         QCOMPARE(f.finalFor(6)->items[0].title, u"服务器"_s);
-        QVERIFY(f.host->query(u"ssh nas"_s, Scope::All, 7));
+        QVERIFY(f.host->query(u"ssh 168  NAS"_s, Scope::All, 7));
+        QCOMPARE(f.finalFor(7)->items.size(), 1);
         QCOMPARE(f.finalFor(7)->items[0].copy, u"ssh nas"_s);
+        QVERIFY(f.host->query(u"ssh 服务器 fuwu"_s, Scope::All, 13));
+        QVERIFY(f.finalFor(13)->items.isEmpty()); // explicit match replaces the displayed title
         // Not in 全部, and not a keyword.
         QVERIFY(!f.host->query(u"gh x"_s, Scope::Files, 8));
         QVERIFY(!f.host->query(u"ghx"_s, Scope::All, 9));
@@ -2106,9 +2115,10 @@ private slots:
         other.keywords = {u"ot"_s};
         other.extra = {{u"translate"_s, u"main"_s}};
         QVERIFY(!f.install(other).isEmpty());
-        const QJsonObject done = translate(*f.host, u"你好\n世界"_s);
-        QCOMPARE(done.value(u"state"_s), u"ok"_s);
-        QCOMPARE(done.value(u"text"_s), u"T:你好\n世界"_s);
+        QStringList events;
+        translateText(*f.host, u"你好\n世界"_s, [&](QJsonObject a) { events.append(a.value(u"text"_s).toString()); },
+            false, {}, [&](const QString& prefix) { events.append(prefix); });
+        QTRY_COMPARE(events, (QStringList {u"preview:你好\n世界"_s, u"T:你好\n世界"_s}));
 
         // Both off: installed, but switched off; the settings can turn one on.
         f.host->setEnabled(unset.id, false);
@@ -6040,7 +6050,8 @@ private slots:
         });
         QElapsedTimer clock;
         QVERIFY(f.host->query(u"fk a"_s, Scope::All, 1));
-        QTest::qWait(60);
+        // Starting the runner synchronously under coverage can outlast the timer.
+        // Queue the next keystroke before yielding, then pause between the two warm queries.
         QVERIFY(f.host->query(u"fk ab"_s, Scope::All, 2));
         QTest::qWait(60);
         clock.start();

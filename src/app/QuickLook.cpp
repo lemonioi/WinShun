@@ -94,6 +94,10 @@ std::optional<HWND> filesOf(HWND front)
         const HWND view = folderview::opusTypingView(front);
         return view ? std::optional(view) : std::nullopt;
     }
+    if (folderview::isShellFileDialog(front)) {
+        const HWND view = folderview::dialogFileView(front);
+        return view ? std::optional(view) : std::nullopt;
+    }
     wchar_t name[32] {};
     ::GetClassNameW(front, name, int(std::size(name)));
     if (std::wstring_view(name) != L"CabinetWClass")
@@ -390,27 +394,54 @@ void QuickLook::open(HWND root, HWND tab)
 
 // Space taken and no preview to be seen: where that ended, for the diagnostics
 // (two reports, after File Explorer had crashed and after Windows' Photos, and
-// nothing in the package to tell by). Each way once a run; no file's name.
+// nothing in the package to tell by). Throttle bursts, not the rest of the
+// run: the failure being reported may be hours after the first one (#875).
 void QuickLook::journal(const QString& step, QJsonObject details)
 {
-    if (m_journaled.contains(step))
+    // A rejected press never set m_tab. Its source comes from the hook,
+    // not the previous preview (which may have been on another surface).
+    const QString surface = details.value(u"surface"_s).toString(m_tab ? u"folder"_s : u"desktop"_s);
+    auto& last = m_journaled[step + u'/' + surface];
+    if (last.isValid() && last.elapsed() < 10000)
         return;
-    m_journaled.append(step);
+    last.start();
     details[u"step"_s] = step;
-    details[u"desktop"_s] = m_tab == nullptr;
+    details[u"desktop"_s] = surface == u"desktop";
+    // A desktop organizer can own the focused list while Explorer answers
+    // for the desktop with an empty selection (#898). Never log its title.
+    if (surface == u"desktop" && step == u"nothing-selected" && m_root && m_root == ::GetForegroundWindow()) {
+        GUITHREADINFO gui {sizeof gui};
+        if (::GetGUIThreadInfo(::GetWindowThreadProcessId(m_root, nullptr), &gui) && gui.hwndFocus) {
+            details[u"focus_program"_s] = foreground::programOf(gui.hwndFocus);
+            wchar_t name[64] {};
+            if (::GetClassNameW(gui.hwndFocus, name, static_cast<int>(std::size(name))))
+                details[u"focus_class"_s] = QString::fromWCharArray(name);
+        }
+    }
     diagnostics::record(u"space-preview"_s, std::move(details));
 }
 
 void QuickLook::recordIgnored(const QString& why, QJsonObject details)
 {
+    // Settings takes the foreground before diagnostics are exported (#875).
+    // Keep the latest report even when the journal suppresses a repeat.
+    m_lastIgnored = details;
+    m_lastIgnored[u"why"_s] = why;
+    m_ignoredAt.restart();
     journal(u"ignored:"_s + why, std::move(details));
 }
 
 QJsonObject QuickLook::diagnosticStatus() const
 {
     const QQuickWindow* window = m_preview ? m_preview->window() : nullptr;
+    QJsonObject ignored = m_lastIgnored;
+    if (m_ignoredAt.isValid())
+        ignored[u"ms_ago"_s] = m_ignoredAt.elapsed();
     return {
         {u"showing"_s, isShowing()},
+        {u"last_ignored"_s, ignored},
+        {u"last_closed"_s, m_lastClosed},
+        {u"last_open_ms_ago"_s, m_openedAt.isValid() ? m_openedAt.elapsed() : -1},
         {u"waiting"_s, m_waiting},
         {u"looking"_s, m_looking},
         {u"pinned"_s, m_pinned},
@@ -427,6 +458,19 @@ void QuickLook::close()
 {
     const bool was = isShowing();
     const bool hadRoot = m_root != nullptr;
+    // By the time Settings exports diagnostics the preview has usually closed,
+    // leaving only a hidden window and an empty kind (feedback b92dad7a).
+    if (was) {
+        const QQuickWindow* window = m_preview->window();
+        const HWND hwnd = window && window->handle() ? reinterpret_cast<HWND>(window->winId()) : nullptr;
+        m_lastClosed = {{u"kind"_s, static_cast<int>(m_preview->kind())}, {u"waiting"_s, m_waiting},
+            {u"reading"_s, m_preview->reading()}, {u"external"_s, m_external},
+            {u"visible"_s, hwnd && ::IsWindowVisible(hwnd)}, {u"exposed"_s, window && window->isExposed()},
+            {u"on_monitor"_s, hwnd && ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL)}};
+        DWORD cloaked = 0;
+        if (hwnd && SUCCEEDED(::DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof cloaked)))
+            m_lastClosed[u"cloaked"_s] = cloaked != 0;
+    }
     ++m_session;
     m_waiting = false;
     m_lookAgain = false;
@@ -619,9 +663,15 @@ void QuickLook::watch()
         watchOpus();
         return;
     }
-    if (m_tab) // another tab of the window brought up: its selection from now on
-        if (const HWND active = ::FindWindowExW(m_root, nullptr, L"ShellTabWindowClass", nullptr))
+    if (m_tab) { // another tab of the window brought up, or a dialog recreated its file view
+        if (folderview::isShellFileDialog(m_root)) {
+            if (!::IsWindow(m_tab) || !::IsWindowVisible(m_tab))
+                if (const HWND view = folderview::dialogFileView(m_root))
+                    m_tab = view;
+        } else if (const HWND active = ::FindWindowExW(m_root, nullptr, L"ShellTabWindowClass", nullptr)) {
             m_tab = active;
+        }
+    }
     look();
 }
 
