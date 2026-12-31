@@ -1,6 +1,9 @@
 winshun_window_starter(WinShunCalendar "Win顺 时钟与日历")
 add_library(WinShunCalendarFace SHARED NativeClock.cpp NativeClock.def ClockLink.h)
-target_link_libraries(WinShunCalendarFace PRIVATE winshun_options ole32 oleaut32 user32)
+# C++/WinRT (NativeFace.h): the Ro* activation entry points live in
+# runtimeobject/windowsapp; without them the link fails with LNK1120 on
+# the CI runner's SDK.
+target_link_libraries(WinShunCalendarFace PRIVATE winshun_options ole32 oleaut32 user32 runtimeobject windowsapp)
 set_target_properties(WinShunCalendarFace PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 winshun_window(WinShunCalendarApp
     SOURCES Main.cpp Calendar.h Planner.h Planner.cpp Clock.h Clock.cpp ../capture-plugin/Protocol.cpp
