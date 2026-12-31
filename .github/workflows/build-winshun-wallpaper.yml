@@ -71,9 +71,42 @@ jobs:
           "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
           Write-Host "Fork version $version"
 
+      # The log goes to a file as well as the step output: on failure the
+      # next step lifts the error lines into annotations, which are readable
+      # without signing in, so a failed build can be diagnosed from outside
+      # instead of asking for a screenshot of the log.
       - name: Build and deploy
         shell: pwsh
-        run: ./scripts/build.ps1 -Deploy -QtDir $env:QT_ROOT_DIR
+        run: |
+          $log = Join-Path $PWD 'build.log'
+          & pwsh -NoProfile -Command "./scripts/build.ps1 -Deploy -QtDir '$env:QT_ROOT_DIR'" *> $log
+          $code = $LASTEXITCODE
+          Get-Content $log -Tail 200
+          if ($code) { throw "build.ps1 failed with exit code $code" }
+
+      - name: Report build errors
+        if: failure()
+        shell: pwsh
+        run: |
+          if (Test-Path build.log) {
+              $lines = Select-String -Path build.log -Pattern 'error [A-Z]+\d+|FAILED:|fatal error|CMake Error|Exception|throw' |
+                  Select-Object -Last 30
+              if (-not $lines) {
+                  $lines = Get-Content build.log -Tail 30 | ForEach-Object { [pscustomobject]@{ Line = $_ } }
+              }
+              foreach ($l in $lines) {
+                  $msg = $l.Line -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
+                  Write-Host "::error::$msg"
+              }
+          }
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
 
       - name: Build installer
         shell: pwsh
@@ -110,13 +143,11 @@ jobs:
         run: |
           $setup = Get-ChildItem dist\WinShun-*-x64-setup.exe | Select-Object -First 1
           $notes = @"
-          我们的 Win顺 构建：上游同步加壁纸、Win10 圆角。Our WinShun build: upstream synced, plus the wallpaper and Windows 10 rounded corners.
+          我们的 Win顺 构建：上游同步加壁纸。Our WinShun build: upstream synced, plus the wallpaper.
 
           ## 新功能 · What's new
           - 🖼️ 壁纸图片与不透明度设置，立即生效
             Wallpaper image and opacity settings, applied at once
-          - 🪟 Windows 10 窗口圆角
-            Rounded window corners on Windows 10
           "@
           $digest = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()
           $feed = [ordered]@{
